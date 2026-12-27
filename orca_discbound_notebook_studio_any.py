@@ -11,12 +11,12 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Orca Discbound Notebook Studio"
-# version = "2.0.0"
+# version = "2.1.0"
 # author = "sevenlabs3d"
 # description = "Image-to-3D Notebook Cover & Custom Binding Studio: 5 binding systems (Discs, Wire-O 2:1/3:1, Spiral 4:1, 6-Ring Binder), up to 16-color vectorization with interactive drag/zoom & palette editor, 5 print modes (Face-Down AMS, 3D Embossed, Smart Outline Relief, Debossed, Single-Extruder Layer Swap), curved text, dual-sided custom discs, and printer-preserving 3MF/STL/SVG export."
 # ///
 """
-Orca Discbound Notebook Studio v2.0.0 — by SevenLabs 3D (@sevenlabs3d)
+Orca Discbound Notebook Studio v2.1.0 — by SevenLabs 3D (@sevenlabs3d)
 100% Offline, Wheel-Only, Watertight (0 Open Edges), Printer-Preserving 3MF/STL/SVG.
 """
 
@@ -62,7 +62,7 @@ except Exception:
     _RecordingPen = None
 
 PLUGIN_NAME = "Orca Discbound Notebook Studio"
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "2.1.0"
 PLUGIN_AUTHOR = "sevenlabs3d"
 
 # ---------------------------------------------------------------------------
@@ -78,6 +78,8 @@ NOTEBOOK_PRESETS: Dict[str, Dict[str, Any]] = {
     "a6_pocket": {"name": "ISO A6 Pocket", "w": 110.0, "h": 152.0, "discs": 6, "pitch": 25.4, "corner": 6.0},
     "b5_study": {"name": "ISO B5 Study", "w": 182.0, "h": 257.0, "discs": 9, "pitch": 25.4, "corner": 7.0},
     "a4_pro": {"name": "ISO A4 Pro", "w": 214.0, "h": 300.0, "discs": 11, "pitch": 25.4, "corner": 8.0},
+    "memo_a6_top": {"name": "A6 Top-Bound Notepad (Memo)", "w": 108.0, "h": 152.0, "discs": 4, "pitch": 25.4, "corner": 7.0, "edge": "top"},
+    "memo_a7_top": {"name": "A7 Pocket Notepad (Memo)", "w": 82.0, "h": 115.0, "discs": 3, "pitch": 25.4, "corner": 6.0, "edge": "top"},
     "custom": {"name": "Custom Size", "w": 160.0, "h": 220.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
 }
 
@@ -151,6 +153,8 @@ ART_FRAMES = [
     {"id": "arch", "en": "Arch Window"},
     {"id": "polaroid", "en": "Rounded Polaroid"},
     {"id": "heart", "en": "Heart Frame"},
+    {"id": "scalloped_heart", "en": "Scalloped Heart (Lace)"},
+    {"id": "scalloped_rect", "en": "Scalloped Stamp Frame"},
 ]
 
 
@@ -511,10 +515,16 @@ def _compute_binding_holes(
     pitch: float,
     tol: float,
     right_side: bool = False,
+    binding_edge: str = "left",
 ) -> Tuple[List[_ShpPolygon], List[float], float]:
     """
-    Returns (hole_polygons, y_positions, spine_safe_margin_mm).
+    Returns (hole_polygons, positions_along_edge, spine_safe_margin_mm).
+    When binding_edge == "top", rotates left-edge binding holes by -90 deg onto y = +h/2.
     """
+    if binding_edge == "top":
+        holes_l, pos_l, margin = _compute_binding_holes(h, w, binding_type, num_discs, pitch, tol, right_side=False, binding_edge="left")
+        holes_t = [_shp_aff.rotate(hp, -90.0, origin=(0.0, 0.0)) for hp in holes_l]
+        return holes_t, pos_l, margin
     edge_x = w * 0.5 if right_side else -w * 0.5
     s = -1.0 if right_side else 1.0
     t = float(np.clip(tol, -0.45, 0.45))
@@ -588,9 +598,10 @@ def _build_cover_base(
     corner_r: float,
     tol: float,
     right_side: bool = False,
+    binding_edge: str = "left",
 ) -> Tuple[_ShpPolygon, List[float], int, float]:
     base = _rounded_rect(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5, corner_r)
-    holes, ys, spine_margin = _compute_binding_holes(w, h, binding_type, num_discs, pitch, tol, right_side=right_side)
+    holes, ys, spine_margin = _compute_binding_holes(w, h, binding_type, num_discs, pitch, tol, right_side=right_side, binding_edge=binding_edge)
     punched = base.difference(_shp_unary_union(holes)).buffer(0)
     # Count open holes cleanly
     open_holes = sum(1 for hpoly in holes if punched.intersection(hpoly).area < 0.1)
@@ -706,33 +717,64 @@ def _build_pattern_layers(pattern_id: str, w: float, h: float) -> List[Optional[
 
 
 
-def _build_art_frame_poly(frame_id: str, w: float, h: float, spine_margin: float) -> Optional[Any]:
+def _make_scalloped_poly(base_poly: _ShpPolygon, n_bumps: int = 26) -> _ShpPolygon:
+    ring = base_poly.exterior
+    L = ring.length
+    if L < 5.0:
+        return base_poly
+    step = L / max(8, n_bumps)
+    r_bump = step * 0.56
+    bumps = [base_poly]
+    for i in range(n_bumps):
+        pt = ring.interpolate(i * step)
+        bumps.append(_ShpPoint(pt.x, pt.y).buffer(r_bump, quad_segs=10))
+    return _shp_unary_union(bumps).buffer(0)
+
+
+def _build_art_frame_poly(frame_id: str, w: float, h: float, spine_margin: float, binding_edge: str = "left") -> Optional[Any]:
     if not frame_id or frame_id == "full":
         return None
-    cx = spine_margin * 0.45
-    avail_w = w - spine_margin - 18.0
-    avail_h = h - 24.0
+    if binding_edge == "top":
+        cx, cy = 0.0, -spine_margin * 0.45
+        avail_w = w - 20.0
+        avail_h = h - spine_margin - 20.0
+    elif binding_edge == "right":
+        cx, cy = -spine_margin * 0.45, 0.0
+        avail_w = w - spine_margin - 18.0
+        avail_h = h - 24.0
+    else:
+        cx, cy = spine_margin * 0.45, 0.0
+        avail_w = w - spine_margin - 18.0
+        avail_h = h - 24.0
     if frame_id == "circle":
         r = min(avail_w, avail_h) * 0.43
-        return _ShpPoint(cx, 0.0).buffer(r, quad_segs=32)
+        return _ShpPoint(cx, cy).buffer(r, quad_segs=32)
     if frame_id == "oval":
         rx = avail_w * 0.42
         ry = avail_h * 0.40
         circ = _ShpPoint(0.0, 0.0).buffer(1.0, quad_segs=32)
-        return _shp_aff.translate(_shp_aff.scale(circ, xfact=rx, yfact=ry, origin=(0.0, 0.0)), xoff=cx, yoff=0.0)
+        return _shp_aff.translate(_shp_aff.scale(circ, xfact=rx, yfact=ry, origin=(0.0, 0.0)), xoff=cx, yoff=cy)
     if frame_id == "arch":
         aw = avail_w * 0.80
         ah = avail_h * 0.78
         r = aw * 0.5
-        rect = _shp_box(cx - r, -ah * 0.5, cx + r, ah * 0.5 - r)
-        top = _ShpPoint(cx, ah * 0.5 - r).buffer(r, quad_segs=28)
+        rect = _shp_box(cx - r, cy - ah * 0.5, cx + r, cy + ah * 0.5 - r)
+        top = _ShpPoint(cx, cy + ah * 0.5 - r).buffer(r, quad_segs=28)
         return rect.union(top).buffer(0)
     if frame_id == "polaroid":
         pw = avail_w * 0.80
         ph = avail_h * 0.66
-        return _rounded_rect(cx - pw * 0.5, -ph * 0.42, cx + pw * 0.5, ph * 0.58, 7.0)
+        return _rounded_rect(cx - pw * 0.5, cy - ph * 0.42, cx + pw * 0.5, cy + ph * 0.58, 7.0)
     if frame_id == "heart":
-        return _make_heart(cx, 0.0, min(avail_w, avail_h) * 0.84)
+        return _make_heart(cx, cy, min(avail_w, avail_h) * 0.84)
+    if frame_id == "scalloped_heart":
+        ht = _make_heart(cx, cy, min(avail_w, avail_h) * 0.78)
+        return _make_scalloped_poly(ht, n_bumps=26)
+    if frame_id == "scalloped_rect":
+        rw = avail_w * 0.76
+        rh = avail_h * 0.76
+        rc = _rounded_rect(cx - rw * 0.5, cy - rh * 0.5, cx + rw * 0.5, cy + rh * 0.5, 4.0)
+        return _make_scalloped_poly(rc, n_bumps=28)
     return None
 
 
@@ -1275,9 +1317,14 @@ def _build_disc_mesh(
 # ---------------------------------------------------------------------------
 # Accessories: Divider, Bookmark, Pen Loop
 # ---------------------------------------------------------------------------
-def _build_divider_poly(w: float, h: float, binding_type: str, num_discs: int, pitch: float, tol: float) -> _ShpPolygon:
-    base, _, _, _ = _build_cover_base(w, h, binding_type, num_discs, pitch, 6.0, tol)
-    tab = _rounded_rect(w * 0.5 - 3.0, h * 0.16, w * 0.5 + 11.5, h * 0.42, 4.0)
+def _build_divider_poly(w: float, h: float, binding_type: str, num_discs: int, pitch: float, tol: float, binding_edge: str = "left") -> _ShpPolygon:
+    base, _, _, _ = _build_cover_base(w, h, binding_type, num_discs, pitch, 6.0, tol, right_side=(binding_edge == "right"), binding_edge=binding_edge)
+    if binding_edge == "right":
+        tab = _rounded_rect(-w * 0.5 - 11.5, h * 0.16, -w * 0.5 + 3.0, h * 0.42, 4.0)
+    elif binding_edge == "top":
+        tab = _rounded_rect(w * 0.12, -h * 0.5 - 11.5, w * 0.42, -h * 0.5 + 3.0, 4.0)
+    else:
+        tab = _rounded_rect(w * 0.5 - 3.0, h * 0.16, w * 0.5 + 11.5, h * 0.42, 4.0)
     return base.union(tab).buffer(0)
 
 
@@ -1325,7 +1372,9 @@ def _export_3mf_bytes(objects: List[Dict[str, Any]]) -> bytes:
         if len(o.get("v", [])) == 0 or len(o.get("t", [])) == 0:
             continue
         nm = str(o.get("name") or "Part")
-        if nm.startswith("FrontCover"):
+        if nm.startswith("FrontCover_Copy"):
+            gkey = nm.split("__", 1)[0]
+        elif nm.startswith("FrontCover"):
             gkey = "FrontCover"
         elif nm.startswith("BindingDiscs"):
             gkey = "BindingDiscs"
@@ -1336,7 +1385,7 @@ def _export_3mf_bytes(objects: List[Dict[str, Any]]) -> bytes:
     model_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
-        '  <metadata name="Application">Orca Discbound Notebook Studio v2.0.0 by SevenLabs 3D</metadata>',
+        '  <metadata name="Application">Orca Discbound Notebook Studio v2.1.0 by SevenLabs 3D</metadata>',
         '  <resources>',
         '    <basematerials id="1">',
     ]
@@ -1429,7 +1478,7 @@ def _export_stl_bytes(objects: List[Dict[str, Any]]) -> bytes:
     all_v, all_t = _merge_meshes([(o["v"], o["t"]) for o in objects])
     n_tris = len(all_t)
     out = bytearray(84 + n_tris * 50)
-    hdr = b"Orca Discbound Notebook Studio v2.0.0 by SevenLabs 3D"
+    hdr = b"Orca Discbound Notebook Studio v2.1.0 by SevenLabs 3D"
     out[:len(hdr)] = hdr
     struct.pack_into("<I", out, 80, n_tris)
     if n_tris > 0:
@@ -1562,14 +1611,19 @@ def _render_cover_preview_png(
     show_binding_rings: bool = True,
     cover_style: str = "facedown",
     disc_rainbow: bool = False,
+    binding_edge: str = "left",
 ) -> str:
     """Render a crisp, Retina-sharp vector SVG studio notebook mockup (data:image/svg+xml)."""
     pw, ph = 360.0, 440.0
     margin = 22.0
-    extra_l = (disc_dia * 0.55) if (show_binding_rings and binding_type == "discs") else 10.0
-    sc = min((pw - 2.0 * margin) / (w + extra_l), (ph - 2.0 * margin) / (h + 10.0))
-    x0 = -w * 0.5 - extra_l - ((pw / sc) - (w + extra_l)) * 0.5
-    y0 = h * 0.5 + ((ph / sc) - h) * 0.5
+    ring_pad = (disc_dia * 0.55) if (show_binding_rings and binding_type == "discs") else 10.0
+    extra_l = ring_pad if binding_edge == "left" else 6.0
+    extra_r = ring_pad if binding_edge == "right" else 6.0
+    extra_t = ring_pad if binding_edge == "top" else 5.0
+    total_w = w + extra_l + extra_r
+    sc = min((pw - 2.0 * margin) / total_w, (ph - 2.0 * margin) / (h + extra_t + 5.0))
+    x0 = -w * 0.5 - extra_l - ((pw / sc) - total_w) * 0.5
+    y0 = h * 0.5 + extra_t + ((ph / sc) - (h + extra_t)) * 0.5
 
     def sx(x: float) -> float:
         return (x - x0) * sc
@@ -1579,18 +1633,27 @@ def _render_cover_preview_png(
 
     cov_path = _geom_to_svg_path_tx(cover_base, x0, y0, sc)
 
-    # Realistic ivory paper block peeking out on the right and bottom edge
+    # Realistic ivory paper block peeking out opposite the binding spine
     page_dx = 3.2
     page_dy = -3.0
-    page_rect = _rounded_rect(
-        -w * 0.5 + 4.0, -h * 0.5 + page_dy,
-        w * 0.5 + page_dx, h * 0.5 - 2.0,
-        min(8.0, w * 0.05),
-    )
+    if binding_edge == "right":
+        page_rect = _rounded_rect(
+            -w * 0.5 - page_dx, -h * 0.5 + page_dy,
+            w * 0.5 - 4.0, h * 0.5 - 2.0,
+            min(8.0, w * 0.05),
+        )
+        px_l = sx(-w * 0.5 - page_dx)
+        px_r = sx(-w * 0.5 - 0.8)
+    else:
+        page_rect = _rounded_rect(
+            -w * 0.5 + 4.0, -h * 0.5 + page_dy,
+            w * 0.5 + page_dx, h * 0.5 - 2.0,
+            min(8.0, w * 0.05),
+        )
+        px_r = sx(w * 0.5 + page_dx)
+        px_l = sx(w * 0.5 + 0.8)
     page_path = _geom_to_svg_path_tx(page_rect, x0, y0, sc)
     page_lines: List[str] = []
-    px_r = sx(w * 0.5 + page_dx)
-    px_l = sx(w * 0.5 + 0.8)
     py_t = sy(h * 0.5 - 5.0)
     py_b = sy(-h * 0.5 + 2.0)
     for k in range(1, 3):
@@ -1628,10 +1691,35 @@ def _render_cover_preview_png(
     ring_defs: List[str] = []
     ring_svgs: List[str] = []
     if show_binding_rings and hole_ys:
-        if binding_type == "discs":
+        if binding_edge == "top":
+            r_vis = min(disc_dia * 0.44, 14.5) if binding_type == "discs" else 6.8
+            y_top = sy(h * 0.5 + r_vis * 0.92)
+            y_bot = sy(h * 0.5 - 5.6)
+            rh = y_bot - y_top
+            rw = max(5.2, (4.8 if binding_type == "discs" else 3.0) * sc)
+            for idx_x, xp in enumerate(hole_ys):
+                dcol = RAINBOW_DISCS_HEX[idx_x % len(RAINBOW_DISCS_HEX)] if (disc_rainbow and binding_type == "discs") else disc_hex
+                gid = f"dg{idx_x}"
+                c_hi, c_lo = _hex_shift(dcol, 48), _hex_shift(dcol, -44)
+                ring_defs.append(
+                    f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="0">'
+                    f'<stop offset="0%" stop-color="{c_hi}"/><stop offset="40%" stop-color="{dcol}"/><stop offset="100%" stop-color="{c_lo}"/>'
+                    f'</linearGradient>'
+                )
+                cx_px = sx(xp)
+                ring_svgs.append(
+                    f'<rect x="{cx_px - rw * 0.5 + 1.2:.2f}" y="{y_top + 1.4:.2f}" width="{rw:.2f}" height="{rh:.2f}" rx="{rw * 0.48:.2f}" fill="rgba(15,23,42,0.22)"/>'
+                    f'<rect x="{cx_px - rw * 0.5:.2f}" y="{y_top:.2f}" width="{rw:.2f}" height="{rh:.2f}" rx="{rw * 0.48:.2f}" fill="url(#{gid})" stroke="{c_lo}" stroke-width="0.45"/>'
+                    f'<line x1="{cx_px - rw * 0.22:.2f}" y1="{y_top + 3.0:.2f}" x2="{cx_px - rw * 0.22:.2f}" y2="{y_bot - 3.0:.2f}" stroke="rgba(255,255,255,0.45)" stroke-width="0.85" stroke-linecap="round"/>'
+                )
+        elif binding_type == "discs":
             r_vis = min(disc_dia * 0.44, 14.5)
-            x_left = sx(-w * 0.5 - r_vis * 0.92)
-            x_right = sx(-w * 0.5 + 5.6)
+            if binding_edge == "right":
+                x_left = sx(w * 0.5 - 5.6)
+                x_right = sx(w * 0.5 + r_vis * 0.92)
+            else:
+                x_left = sx(-w * 0.5 - r_vis * 0.92)
+                x_right = sx(-w * 0.5 + 5.6)
             rw = x_right - x_left
             rh = max(5.2, 4.8 * sc)
             for idx_y, y in enumerate(hole_ys):
@@ -1666,8 +1754,12 @@ def _render_cover_preview_png(
                 f'<stop offset="100%" stop-color="{c_lo}"/>'
                 f'</linearGradient>'
             )
-            x_left = sx(-w * 0.5 - 6.8)
-            x_right = sx(-w * 0.5 + 5.8)
+            if binding_edge == "right":
+                x_left = sx(w * 0.5 - 5.8)
+                x_right = sx(w * 0.5 + 6.8)
+            else:
+                x_left = sx(-w * 0.5 - 6.8)
+                x_right = sx(-w * 0.5 + 5.8)
             rw = x_right - x_left
             rh = max(3.2, 2.8 * sc)
             for y in hole_ys:
@@ -1742,6 +1834,10 @@ class DiscboundEngine:
         cover_w = float(np.clip(params.get("cover_w", pr["w"]), 70.0, 320.0))
         cover_h = float(np.clip(params.get("cover_h", pr["h"]), 95.0, 360.0))
         binding_type = str(params.get("binding_type") or "discs")
+        binding_edge = str(params.get("binding_edge") or pr.get("edge") or "left")
+        if binding_edge not in ("left", "top", "right"):
+            binding_edge = "left"
+        cover_copies = int(np.clip(params.get("cover_copies", 1), 1, 4))
         num_discs = int(np.clip(params.get("num_discs", pr["discs"]), 2, 16))
         pitch = float(np.clip(params.get("pitch", pr["pitch"]), 18.0, 32.0))
         corner_r = float(np.clip(params.get("corner_r", pr["corner"]), 0.0, 20.0))
@@ -1840,16 +1936,22 @@ class DiscboundEngine:
 
         # 1. Build punched cover base
         cover_base, hole_ys, open_holes, spine_margin = _build_cover_base(
-            cover_w, cover_h, binding_type, num_discs, pitch, corner_r, tol, right_side=False
+            cover_w, cover_h, binding_type, num_discs, pitch, corner_r, tol,
+            right_side=(binding_edge == "right"), binding_edge=binding_edge
         )
         art_clip = cover_base.buffer(-0.9).buffer(0)
         if spine_safe_zone and cover_style in ("embossed", "smart_relief", "layer_swap"):
             # Keep raised 3D relief clear of binding holes so cover snaps effortlessly onto discs!
-            keepout = _shp_box(-cover_w * 0.5 - 2.0, -cover_h * 0.5 - 2.0, -cover_w * 0.5 + spine_margin + 2.0, cover_h * 0.5 + 2.0)
+            if binding_edge == "top":
+                keepout = _shp_box(-cover_w * 0.5 - 2.0, cover_h * 0.5 - spine_margin - 2.0, cover_w * 0.5 + 2.0, cover_h * 0.5 + 2.0)
+            elif binding_edge == "right":
+                keepout = _shp_box(cover_w * 0.5 - spine_margin - 2.0, -cover_h * 0.5 - 2.0, cover_w * 0.5 + 2.0, cover_h * 0.5 + 2.0)
+            else:
+                keepout = _shp_box(-cover_w * 0.5 - 2.0, -cover_h * 0.5 - 2.0, -cover_w * 0.5 + spine_margin + 2.0, cover_h * 0.5 + 2.0)
             art_clip = art_clip.difference(keepout).buffer(0)
 
         # 2. Build art layers (solid | pattern | image up to 16 colors) + optional Medallion Frame
-        frame_poly = _build_art_frame_poly(art_frame, cover_w, cover_h, spine_margin)
+        frame_poly = _build_art_frame_poly(art_frame, cover_w, cover_h, spine_margin, binding_edge=binding_edge)
         layer_clip = art_clip.intersection(frame_poly).buffer(0) if frame_poly is not None else art_clip
         raw_layers: List[Tuple[Any, str, Optional[float]]] = []
         detected_palette: List[Dict[str, Any]] = []
@@ -2044,17 +2146,36 @@ class DiscboundEngine:
 
             cursor_x += cover_w + gap
 
+        # Batch duplicate FrontCover copies (2x / 4x) as independent locked assemblies
+        if inc_front and cover_copies > 1:
+            fc_proto = [o for o in objects if o["name"].startswith("FrontCover_")]
+            for cp_idx in range(2, cover_copies + 1):
+                dx_cp = cursor_x
+                for orig in fc_proto:
+                    vc_cp = orig["v"].copy()
+                    vc_cp[:, 0] += dx_cp
+                    objects.append({
+                        "name": f"FrontCover_Copy{cp_idx}__{orig['name']}",
+                        "v": vc_cp,
+                        "t": orig["t"].copy(),
+                        "color": orig["color"],
+                    })
+                cursor_x += cover_w + gap
+
         if inc_back:
             back_base, _, _, _ = _build_cover_base(
-                cover_w, cover_h, binding_type, num_discs, pitch, corner_r, tol, right_side=True
+                cover_w, cover_h, binding_type, num_discs, pitch, corner_r, tol,
+                right_side=(binding_edge == "left"), binding_edge=binding_edge
             )
-            back_poly = _shp_aff.translate(back_base, xoff=cursor_x)
-            v_bk, t_bk = _extrude_poly_2d(back_poly, 0.0, cover_th)
-            objects.append({"name": "BackCover", "v": v_bk, "t": t_bk, "color": base_hex})
-            cursor_x += cover_w + gap
+            for cp_idx in range(1, cover_copies + 1):
+                back_poly = _shp_aff.translate(back_base, xoff=cursor_x)
+                v_bk, t_bk = _extrude_poly_2d(back_poly, 0.0, cover_th)
+                bname = "BackCover" if cover_copies == 1 else f"BackCover_Copy{cp_idx}"
+                objects.append({"name": bname, "v": v_bk, "t": t_bk, "color": base_hex})
+                cursor_x += cover_w + gap
 
         if inc_divider:
-            div_poly = _shp_aff.translate(_build_divider_poly(cover_w, cover_h, binding_type, num_discs, pitch, tol), xoff=cursor_x)
+            div_poly = _shp_aff.translate(_build_divider_poly(cover_w, cover_h, binding_type, num_discs, pitch, tol, binding_edge=binding_edge), xoff=cursor_x)
             v_dv, t_dv = _extrude_poly_2d(div_poly, 0.0, 0.8)
             objects.append({"name": "TabbedDivider", "v": v_dv, "t": t_dv, "color": c1_hex})
             cursor_x += cover_w + 14.0 + gap
@@ -2126,10 +2247,20 @@ class DiscboundEngine:
             tp = o["t"].copy()
             nm = o["name"]
             if cover_style == "facedown" and nm.startswith("FrontCover_"):
-                vp[:, 0] = -vp[:, 0]
+                # Flip each front cover copy around its own X center so it faces UP cleanly
+                x_mid = float(0.5 * (vp[:, 0].min() + vp[:, 0].max())) if len(vp) else 0.0
+                if "__" in nm:
+                    # Use the corresponding Base copy's X center
+                    pref = nm.split("__", 1)[0] + "__FrontCover_Base"
+                    b_match = [b for b in objects if b["name"] == pref]
+                    if b_match and len(b_match[0]["v"]):
+                        x_mid = float(0.5 * (b_match[0]["v"][:, 0].min() + b_match[0]["v"][:, 0].max()))
+                else:
+                    x_mid = 0.0
+                vp[:, 0] = 2.0 * x_mid - vp[:, 0]
                 vp[:, 2] = cover_th - vp[:, 2]
                 tp = tp[:, [0, 2, 1]]
-                if nm != "FrontCover_Base":
+                if not nm.endswith("FrontCover_Base"):
                     vp[:, 2] += 0.04
             elif nm.startswith("BindingDiscs_Inlay"):
                 # Tiny visual lift on top/bottom surfaces so flush disc inlays never Z-fight in WebGL
@@ -2155,11 +2286,84 @@ class DiscboundEngine:
                 "h_mm": round(max(10.0, tby1 - tby0), 2),
             }
 
+        # Build Assembled 3D Physical Notebook Mockup (BackCover + Ivory Paper Block + FrontCover + Clipped Rings/Discs)
+        asm_objs: List[Dict[str, Any]] = []
+        paper_h = 11.0
+        z_front_base = cover_th + paper_h + 0.4
+        # 1) Back cover at z = 0..cover_th
+        v_ab, t_ab = _extrude_poly_2d(cover_base, 0.0, cover_th)
+        asm_objs.append({"name": "Asm_BackCover", "v": v_ab, "t": t_ab, "color": base_hex})
+        # 2) Ivory paper block in the middle
+        if binding_edge == "top":
+            paper_poly = _rounded_rect(-cover_w * 0.5 + 2.2, -cover_h * 0.5 + 2.2, cover_w * 0.5 - 2.2, cover_h * 0.5 - 5.5, max(2.0, corner_r - 2.0))
+        elif binding_edge == "right":
+            paper_poly = _rounded_rect(-cover_w * 0.5 + 2.2, -cover_h * 0.5 + 2.2, cover_w * 0.5 - 5.5, cover_h * 0.5 - 2.2, max(2.0, corner_r - 2.0))
+        else:
+            paper_poly = _rounded_rect(-cover_w * 0.5 + 5.5, -cover_h * 0.5 + 2.2, cover_w * 0.5 - 2.2, cover_h * 0.5 - 2.2, max(2.0, corner_r - 2.0))
+        v_ap, t_ap = _extrude_poly_2d(paper_poly, cover_th + 0.2, cover_th + paper_h + 0.2)
+        asm_objs.append({"name": "Asm_PaperBlock", "v": v_ap, "t": t_ap, "color": "#f6f2e8"})
+        # 3) Front cover (always right-side up, art facing +Z!)
+        fc_asm_src = [o for o in objects if o["name"].startswith("FrontCover_") and not o["name"].startswith("FrontCover_Copy")]
+        if fc_asm_src:
+            for o in fc_asm_src:
+                va = o["v"].copy()
+                ta = o["t"].copy()
+                if cover_style == "facedown":
+                    va[:, 0] = -va[:, 0]
+                    va[:, 2] = cover_th - va[:, 2]
+                    ta = ta[:, [0, 2, 1]]
+                    if o["name"] != "FrontCover_Base":
+                        va[:, 2] += 0.05
+                va[:, 2] += z_front_base
+                asm_objs.append({"name": "Asm_" + o["name"], "v": va, "t": ta, "color": o["color"]})
+        else:
+            v_af, t_af = _extrude_poly_2d(cover_base, z_front_base, z_front_base + cover_th)
+            asm_objs.append({"name": "Asm_FrontCover_Base", "v": v_af, "t": t_af, "color": base_hex})
+        # 4) 3D Binding Discs / Rings clipped perpendicularly onto spine (left or top)
+        if hole_ys:
+            ring_r = min(disc_dia * 0.5, 16.0) if binding_type == "discs" else 8.2
+            ring_th = 3.2 if binding_type == "discs" else 1.8
+            ring_2d = _ShpPoint(0.0, 0.0).buffer(ring_r, quad_segs=20)
+            if binding_type != "discs":
+                ring_2d = ring_2d.difference(_ShpPoint(0.0, 0.0).buffer(ring_r * 0.72, quad_segs=18)).buffer(0)
+            v_r0, t_r0 = _extrude_poly_2d(ring_2d, -ring_th * 0.5, ring_th * 0.5)
+            z_mid_nb = (cover_th * 2.0 + paper_h + 0.4) * 0.5
+            asm_rings_by_col: Dict[str, List[Tuple[np.ndarray, np.ndarray]]] = {}
+            for idx_r, pos_r in enumerate(hole_ys):
+                vr = v_r0.copy()
+                if binding_edge == "top":
+                    # Plane YZ (thickness along X): (x,y,z) -> (z + pos_r, x + cover_h*0.5 + 1.5, y + z_mid_nb)
+                    vr_rot = np.column_stack([vr[:, 2] + pos_r, vr[:, 0] + cover_h * 0.5 + 1.5, vr[:, 1] + z_mid_nb]).astype(np.float32)
+                elif binding_edge == "right":
+                    # Plane XZ on right edge: (x,y,z) -> (x + cover_w*0.5 + 1.5, z + pos_r, y + z_mid_nb)
+                    vr_rot = np.column_stack([vr[:, 0] + cover_w * 0.5 + 1.5, vr[:, 2] + pos_r, vr[:, 1] + z_mid_nb]).astype(np.float32)
+                else:
+                    # Plane XZ (thickness along Y): (x,y,z) -> (x - cover_w*0.5 - 1.5, z + pos_r, y + z_mid_nb)
+                    vr_rot = np.column_stack([vr[:, 0] - cover_w * 0.5 - 1.5, vr[:, 2] + pos_r, vr[:, 1] + z_mid_nb]).astype(np.float32)
+                rcol = RAINBOW_DISCS_HEX[idx_r % len(RAINBOW_DISCS_HEX)] if (disc_rainbow and binding_type == "discs") else disc_hex
+                asm_rings_by_col.setdefault(rcol, []).append((vr_rot, t_r0))
+            for idx_rc, (rcol, rlist) in enumerate(asm_rings_by_col.items()):
+                vrm, trm = _merge_meshes(rlist)
+                asm_objs.append({"name": f"Asm_Rings_{idx_rc+1}", "v": vrm, "t": trm, "color": rcol})
+        all_av = np.vstack([o["v"] for o in asm_objs if len(o["v"]) > 0])
+        abmin, abmax = all_av.min(axis=0), all_av.max(axis=0)
+        acenter = (abmin + abmax) * 0.5
+        aradius = float(max(10.0, np.linalg.norm(abmax - abmin) * 0.5))
+        p3d_assembled_parts = [
+            {
+                "name": o["name"],
+                "color": o["color"],
+                "v": np.round(o["v"] - acenter, 2).ravel().tolist(),
+                "t": o["t"].ravel().tolist(),
+            }
+            for o in asm_objs
+        ]
+
         # Crisp vector SVG 2D studio notebook mockup
         preview_png = _render_cover_preview_png(
             cover_base, base_hex, clean_art, cover_w, cover_h,
             binding_type, hole_ys, disc_dia, disc_hex, show_binding_rings=True,
-            cover_style=cover_style, disc_rainbow=disc_rainbow,
+            cover_style=cover_style, disc_rainbow=disc_rainbow, binding_edge=binding_edge,
         )
 
         out: Dict[str, Any] = {
@@ -2169,6 +2373,7 @@ class DiscboundEngine:
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             "preview_png": preview_png,
             "preview_3d": {"parts": p3d_parts, "radius": round(radius, 2), "z_min": round(float(bmin[2] - center[2]), 2), "bed_mm": float(bed_mm)},
+            "preview_3d_assembled": {"parts": p3d_assembled_parts, "radius": round(aradius, 2), "z_min": round(float(abmin[2] - acenter[2]), 2), "bed_mm": float(bed_mm)},
             "detected_palette": detected_palette,
             "layer_swaps": layer_swaps,
             "qa": {
@@ -2298,7 +2503,14 @@ def run_self_tests() -> None:
     ft = eng.generate({"fit_test_only": True, "binding_type": "discs", "disc_style": "dual_spiral"}, for_export=True)
     assert ft["ok"] and ft["open_edges"] == 0
     print(f"  [PASS] Fit Test Gauge                                     | tris={ft['triangles']:6d} | oe=0")
-    print("ALL v2.0.0 ENGINE TESTS PASSED (0 OPEN EDGES, 100% PRINTER-PRESERVING)!")
+    rt = eng.generate({
+        "preset": "a5", "binding_type": "discs", "binding_edge": "right",
+        "cover_style": "smart_relief", "art_frame": "scalloped_heart",
+        "cover_copies": 2, "inc_front": True, "inc_back": True, "inc_divider": True,
+    }, for_export=True)
+    assert rt["ok"] and rt["open_edges"] == 0 and rt["qa"]["holes_open"] == rt["qa"]["holes_total"] and rt["qa"]["holes_total"] >= 8 and len(rt["preview_3d_assembled"]["parts"]) >= 4
+    print(f"  [PASS] Right-Bound (RTL) + Scalloped Heart + 2x Batch     | parts={rt['qa']['parts']:2d} | tris={rt['triangles']:6d} | oe=0 | holes={rt['qa']['holes_open']}/{rt['qa']['holes_total']}")
+    print("ALL v2.1.0 ENGINE TESTS PASSED (0 OPEN EDGES, 100% PRINTER-PRESERVING)!")
 
 # ---------------------------------------------------------------------------
 # Revolutionary v2.0.0 Interactive Studio UI (7 Languages, WebView2 Native)
@@ -2473,7 +2685,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
   <div class="topbar">
     <div class="brand">
       <span>📓 Orca Discbound Notebook Studio</span>
-      <span class="badge">v2.0.0</span>
+      <span class="badge">v2.1.0</span>
     </div>
     <div class="top-actions">
       <button class="btn sm" id="btnUndo" title="Undo">↩</button>
@@ -2590,8 +2802,16 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           <div><label class="lbl" data-i18n="lbl_h">Height (mm)</label><input type="number" id="inpH" min="95" max="360" step="1"/></div>
           <div><label class="lbl" data-i18n="lbl_th">Thick (mm)</label><input type="number" id="inpTh" min="1.0" max="4.0" step="0.2"/></div>
         </div>
-        <label class="lbl" data-i18n="lbl_binding">Binding System</label>
-        <select id="selBinding"></select>
+        <div class="row" style="margin-top:4px">
+          <div style="flex:1.2"><label class="lbl" data-i18n="lbl_binding">Binding System</label><select id="selBinding"></select></div>
+          <div style="flex:1"><label class="lbl" data-i18n="lbl_bedge">Binding Edge</label>
+            <select id="selBindingEdge">
+              <option value="left">Left Spine (Notebook)</option>
+              <option value="right">Right Spine (RTL / Left-Handed)</option>
+              <option value="top">Top Edge (Notepad)</option>
+            </select>
+          </div>
+        </div>
         <div class="row" id="discParamsRow" style="margin-top:4px">
           <div><label class="lbl" data-i18n="lbl_discs">Discs</label><input type="number" id="inpDiscs" min="2" max="16" step="1"/></div>
           <div><label class="lbl" data-i18n="lbl_pitch">Pitch (mm)</label>
@@ -2675,6 +2895,14 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           </div>
         </div>
         <div style="margin-top:5px"><label class="chk"><input type="checkbox" id="chkRainbowDiscs"/><span data-i18n="chk_rainbow">🌈 Pastel Rainbow Discs (Multi-Color)</span></label></div>
+        <div class="row" style="margin-top:6px;align-items:center">
+          <label class="lbl" style="margin:0;flex:1" data-i18n="lbl_copies">Batch Cover Copies</label>
+          <select id="selCopies" style="width:92px;flex:none">
+            <option value="1" selected>1× Single</option>
+            <option value="2">2× Batch</option>
+            <option value="4">4× Batch</option>
+          </select>
+        </div>
         <div class="chk-grid" style="margin-top:6px">
           <label class="chk"><input type="checkbox" id="chkFront" checked/><span data-i18n="chk_front">Front Cover</span></label>
           <label class="chk"><input type="checkbox" id="chkBack"/><span data-i18n="chk_back">Back Cover</span></label>
@@ -2733,6 +2961,8 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           <div class="vp-bar">
             <span class="vp-tag" data-i18n="vp_3d">3D Interactive Preview</span>
             <div class="vp-btns">
+              <button class="vp-btn active" id="btn3dAsm" data-i18n="v_asm">📓 Assembled</button>
+              <button class="vp-btn" id="btn3dPlate" data-i18n="v_plate">🖨️ Plate</button>
               <button class="vp-btn" id="btn3dFront" data-i18n="v_front">Front</button>
               <button class="vp-btn active" id="btn3dIso">3/4</button>
               <button class="vp-btn" id="btn3dSpin" data-i18n="v_spin">Spin</button>
@@ -2784,7 +3014,7 @@ const I18N = {
     sec_expdir: "📁 Export Destination", opt_dl: "Instant Download (Default)", opt_cdir: "Custom Folder Path",
     hint_expdir: "Saves directly to this folder (falls back to Instant Download on error).",
     vp_2d: "2D Cover Preview", vp_3d: "3D Interactive Preview", v_cover: "On Cover", v_crop: "Adjust Image",
-    v_front: "Front", v_spin: "Spin",
+    v_front: "Front", v_asm: "📓 Assembled", v_plate: "🖨️ Plate", lbl_bedge: "Binding Edge", lbl_copies: "Batch Cover Copies", v_spin: "Spin",
     toast_3mf: "✅ Printer-preserving .3MF exported!", toast_stl: "✅ Watertight .STL exported!",
     toast_svg: "✅ Vector .SVG exported!", toast_fit: "✅ Fit Test .3MF exported!"
   },
@@ -2806,7 +3036,7 @@ const I18N = {
     sec_expdir: "📁 Pasta de Exportação", opt_dl: "Download Instantâneo (Padrão)", opt_cdir: "Pasta Personalizada",
     hint_expdir: "Salva direto nesta pasta (volta para Download se indisponível).",
     vp_2d: "Preview 2D da Capa", vp_3d: "Preview 3D Interativo", v_cover: "Na Capa", v_crop: "Ajustar Imagem",
-    v_front: "De frente", v_spin: "Girar",
+    v_front: "De frente", v_asm: "📓 Montado", v_plate: "🖨️ Na Mesa", lbl_bedge: "Posição dos Furos", lbl_copies: "Cópias em Lote", v_spin: "Girar",
     toast_3mf: "✅ .3MF exportado (impressora preservada)!", toast_stl: "✅ .STL watertight exportado!",
     toast_svg: "✅ .SVG vetorial exportado!", toast_fit: "✅ Teste de Encaixe exportado!"
   },
@@ -2846,7 +3076,7 @@ const I18N = {
     chk_bm: "Lesezeichen", chk_pen: "Stifthalter", sec_expdir: "📁 Zielordner",
     opt_dl: "Sofort-Download", opt_cdir: "Eigener Ordner", hint_expdir: "Speichert direkt in diesen Ordner.",
     vp_2d: "2D-Vorschau", vp_3d: "3D-Vorschau", v_cover: "Auf Cover", v_crop: "Bild anpassen",
-    v_front: "Vorne", v_spin: "Drehen",
+    v_front: "Vorne", v_asm: "📓 Montiert", v_plate: "🖨️ Druckbett", lbl_bedge: "Bindekante", lbl_copies: "Cover-Kopien", v_spin: "Drehen",
     toast_3mf: "✅ .3MF exportiert!", toast_stl: "✅ .STL exportiert!", toast_svg: "✅ .SVG exportiert!", toast_fit: "✅ Passtest exportiert!"
   },
   fr: {
@@ -2864,7 +3094,7 @@ const I18N = {
     chk_bm: "Marque-page", chk_pen: "Porte-stylo", sec_expdir: "📁 Dossier d'export",
     opt_dl: "Téléchargement direct", opt_cdir: "Dossier personnalisé", hint_expdir: "Enregistre directement dans ce dossier.",
     vp_2d: "Aperçu 2D", vp_3d: "Aperçu 3D", v_cover: "Couverture", v_crop: "Ajuster Image",
-    v_front: "Face", v_spin: "Tourner",
+    v_front: "Face", v_asm: "📓 Assemblé", v_plate: "🖨️ Plateau", lbl_bedge: "Bord de Reliure", lbl_copies: "Copies en Lot", v_spin: "Tourner",
     toast_3mf: "✅ .3MF exporté !", toast_stl: "✅ .STL exporté !", toast_svg: "✅ .SVG exporté !", toast_fit: "✅ Test exporté !"
   },
   zh: {
@@ -2882,7 +3112,7 @@ const I18N = {
     chk_bm: "书签尺", chk_pen: "笔夹", sec_expdir: "📁 导出目录",
     opt_dl: "即时下载（默认）", opt_cdir: "自定义文件夹", hint_expdir: "直接保存到此文件夹。",
     vp_2d: "2D 封面预览", vp_3d: "3D 交互预览", v_cover: "封面效果", v_crop: "调整图片",
-    v_front: "正面", v_spin: "旋转",
+    v_front: "正面", v_asm: "📓 完成イメージ", v_plate: "🖨️ プレート", lbl_bedge: "綴じ位置", lbl_copies: "カバー複製数", v_asm: "📓 成品装订", v_plate: "🖨️ 打印板", lbl_bedge: "装订边位置", lbl_copies: "批量封面份数", v_spin: "旋转",
     toast_3mf: "✅ .3MF 已导出！", toast_stl: "✅ .STL 已导出！", toast_svg: "✅ .SVG 已导出！", toast_fit: "✅ 测试件已导出！"
   },
   ja: {
@@ -2906,7 +3136,7 @@ const I18N = {
 };
 
 let state = {
-  lang: "en", preset: "ci_medio", cover_w: 190, cover_h: 255, binding_type: "discs",
+  lang: "en", preset: "ci_medio", cover_w: 190, cover_h: 255, binding_type: "discs", binding_edge: "left", cover_copies: 1,
   num_discs: 9, pitch: 25.4, corner_r: 8.0, cover_thickness: 1.8, slot_tolerance: 0.0,
   cover_style: "facedown", relief_mm: 0.6, spine_safe_zone: true, art_mode: "pattern", pattern_id: "celestial", bg_texture: "none", bg_tex_hex: "#ffffff", scatter_type: "none", scatter_density: "medium", scatter_seed: 42, scatter_hex: "#ffffff", text_orient: "horizontal", disc_rainbow: false,
   cover_text: "PLANNER\n2027", font_style: "playful", text_halo: true,
@@ -2925,7 +3155,7 @@ let uploadedImg = null;
 let imgZoom = 1.0, imgPanX = 0, imgPanY = 0, imgFill = "#ffffff";
 let cropViewMode = "cover"; // "cover" | "crop"
 let undoStack = [], redoStack = [];
-let mesh3D = null, rotX = -0.35, rotY = 0.28, zoom3d = 1.0;
+let mesh3D = null, mesh3DPlate = null, mesh3DAssembled = null, mesh3DMode = "assembled", rotX = -0.35, rotY = 0.28, zoom3d = 1.0;
 let dragging3d = false, lx = 0, ly = 0, autoSpin = false, spinRaf = 0;
 let timer = null;
 
@@ -3126,6 +3356,10 @@ function syncUIToState() {
   document.getElementById("inpH").value = state.cover_h;
   document.getElementById("inpTh").value = state.cover_thickness;
   document.getElementById("selBinding").value = state.binding_type;
+  const sbe = document.getElementById("selBindingEdge");
+  if (sbe) sbe.value = state.binding_edge || "left";
+  const scp = document.getElementById("selCopies");
+  if (scp) scp.value = String(state.cover_copies || 1);
   document.getElementById("discParamsRow").style.display = state.binding_type === "discs" ? "flex" : "none";
   document.getElementById("inpDiscs").value = state.num_discs;
   document.getElementById("selPitch").value = String(state.pitch);
@@ -3517,7 +3751,12 @@ window.__onHostMessage = function(raw) {
       im.src = d.preview_png;
       if (cropViewMode === "cover") im.style.display = "block";
     }
-    if (d.preview_3d) { mesh3D = d.preview_3d; draw3D(); }
+    if (d.preview_3d) {
+      mesh3DPlate = d.preview_3d;
+      mesh3DAssembled = d.preview_3d_assembled || d.preview_3d;
+      mesh3D = (mesh3DMode === "assembled") ? mesh3DAssembled : mesh3DPlate;
+      draw3D();
+    }
     if (state.art_mode === "image") renderDetectedPalette(d.detected_palette || []);
     renderLayerSwaps(d.layer_swaps || []);
 
@@ -3581,10 +3820,15 @@ function getCoverRectOnOverlay() {
   }
   // Match backend preview padding (pw=360, ph=440, margin=22)
   const w = state.cover_w, h = state.cover_h;
-  const extraL = (state.binding_type === "discs") ? state.disc_dia * 0.55 : 10.0;
-  const sc = Math.min((360 - 44) / (w + extraL), (440 - 44) / (h + 10));
-  const x0 = -w * 0.5 - extraL - ((360 / sc) - (w + extraL)) * 0.5;
-  const y0 = h * 0.5 + ((440 / sc) - h) * 0.5;
+  const ringPad = (state.binding_type === "discs") ? state.disc_dia * 0.55 : 10.0;
+  const be = state.binding_edge || "left";
+  const extraL = (be === "left") ? ringPad : 6.0;
+  const extraR = (be === "right") ? ringPad : 6.0;
+  const extraT = (be === "top") ? ringPad : 5.0;
+  const totalW = w + extraL + extraR;
+  const sc = Math.min((360 - 44) / totalW, (440 - 44) / (h + extraT + 5));
+  const x0 = -w * 0.5 - extraL - ((360 / sc) - totalW) * 0.5;
+  const y0 = h * 0.5 + extraT + ((440 / sc) - (h + extraT)) * 0.5;
   const rx = ov.width / 360.0, ry = ov.height / 440.0;
   const left = ((-w * 0.5) - x0) * sc * rx;
   const top = (y0 - h * 0.5) * sc * ry;
@@ -3719,13 +3963,29 @@ function init() {
     pushUndo();
     const k = e.target.value, p = PRESETS[k];
     state.preset = k;
-    if (p && k !== "custom") { state.cover_w = p.w; state.cover_h = p.h; state.num_discs = p.discs; state.pitch = p.pitch; state.corner_r = p.corner; }
+    if (p && k !== "custom") { state.cover_w = p.w; state.cover_h = p.h; state.num_discs = p.discs; state.pitch = p.pitch; state.corner_r = p.corner; state.binding_edge = p.edge || "left"; }
     syncUIToState(); if (uploadedImg) drawCropCanvas(true); else requestPreview();
   });
   bind("inpW", "cover_w", el => Number(el.value));
   bind("inpH", "cover_h", el => Number(el.value));
   bind("inpTh", "cover_thickness", el => Number(el.value));
   bind("selBinding", "binding_type", el => el.value);
+  bind("selBindingEdge", "binding_edge", el => el.value);
+  bind("selCopies", "cover_copies", el => Number(el.value));
+  const bAsm = document.getElementById("btn3dAsm");
+  const bPlt = document.getElementById("btn3dPlate");
+  if (bAsm && bPlt) {
+    bAsm.addEventListener("click", () => {
+      mesh3DMode = "assembled";
+      bAsm.classList.add("active"); bPlt.classList.remove("active");
+      if (mesh3DAssembled) { mesh3D = mesh3DAssembled; draw3D(); }
+    });
+    bPlt.addEventListener("click", () => {
+      mesh3DMode = "plate";
+      bPlt.classList.add("active"); bAsm.classList.remove("active");
+      if (mesh3DPlate) { mesh3D = mesh3DPlate; draw3D(); }
+    });
+  }
   bind("inpDiscs", "num_discs", el => Number(el.value));
   bind("selPitch", "pitch", el => Number(el.value));
   bind("rngTol", "slot_tolerance", el => Number(el.value), "input");

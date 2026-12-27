@@ -1,4 +1,4 @@
-# Orca Discbound Notebook Studio (v2.0.0)
+# Orca Discbound Notebook Studio (v2.1.0)
 
 **Image-to-3D Notebook Cover & Custom Binding Studio** for **OrcaSlicer 2.5+** — 100% offline, wheel-only, watertight (`0 open edges`), and printer-preserving.
 
