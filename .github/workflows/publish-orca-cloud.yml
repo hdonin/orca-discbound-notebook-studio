@@ -26,19 +26,40 @@ jobs:
           node-version: "20"
       - name: Run plugin self-test & CI Guards
         run: |
-          python -m pip install --upgrade pip numpy "manifold3d<4"
+          python -m pip install --upgrade pip "numpy>=1.26.0" "manifold3d>=3.0.0,<4" "contourpy>=1.2.0" "shapely>=2.0.0" "fonttools>=4.69.1"
           python -m py_compile "$PLUGIN_FILE"
           python "$PLUGIN_FILE"
           python - << 'PY'
-          import os, re, subprocess, tempfile
+          import importlib.util, os, re, subprocess, sys, tempfile, types
           pf = os.environ["PLUGIN_FILE"]
           sz = os.path.getsize(pf)
           assert sz < 990 * 1024, f"File too large ({sz} B) for 1 MiB limit!"
           with open(pf, "r", encoding="utf-8") as f:
               src = f.read()
           assert "@orca.plugin" in src
-          
-          scripts = re.findall(r"<script[^>]*>(.*?)</script>", src, flags=re.S)
+
+          mock_orca = types.ModuleType("orca")
+          plugins, caps = [], []
+          class _P: pass
+          class _S: pass
+          class _G: pass
+          mock_orca.base = _P
+          mock_orca.script = types.SimpleNamespace(ScriptPluginCapabilityBase=_S)
+          mock_orca.pages = types.SimpleNamespace(PagesPluginCapabilityBase=_G)
+          mock_orca.plugin = lambda cls: (plugins.append(cls) or cls)
+          mock_orca.register_capability = lambda c: caps.append(c)
+          sys.modules["orca"] = mock_orca
+
+          spec = importlib.util.spec_from_file_location("ci_plugin_mod", pf)
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          assert len(plugins) == 1
+          plugins[0]().register_capabilities()
+          page = [c for c in caps if issubclass(c, _G)][0]()
+          html = page.get_html()
+
+          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
+          assert len(scripts) >= 1, "No <script> found in rendered HTML!"
           for i, sc in enumerate(scripts, 1):
               with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
                   tf.write(sc)
