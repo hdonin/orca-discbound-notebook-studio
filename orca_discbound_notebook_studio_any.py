@@ -11,12 +11,12 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Orca Discbound Notebook Studio"
-# version = "2.1.0"
+# version = "2.2.0"
 # author = "sevenlabs3d"
 # description = "Image-to-3D Notebook Cover & Custom Binding Studio: 5 binding systems (Discs, Wire-O 2:1/3:1, Spiral 4:1, 6-Ring Binder), up to 16-color vectorization with interactive drag/zoom & palette editor, 5 print modes (Face-Down AMS, 3D Embossed, Smart Outline Relief, Debossed, Single-Extruder Layer Swap), curved text, dual-sided custom discs, and printer-preserving 3MF/STL/SVG export."
 # ///
 """
-Orca Discbound Notebook Studio v2.1.0 — by SevenLabs 3D (@sevenlabs3d)
+Orca Discbound Notebook Studio v2.2.0 — by SevenLabs 3D (@sevenlabs3d)
 100% Offline, Wheel-Only, Watertight (0 Open Edges), Printer-Preserving 3MF/STL/SVG.
 """
 
@@ -30,6 +30,10 @@ import os
 import struct
 import sys
 import time
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 import zlib
 from typing import Any, Dict, List, Optional, Tuple
@@ -62,33 +66,37 @@ except Exception:
     _RecordingPen = None
 
 PLUGIN_NAME = "Orca Discbound Notebook Studio"
-PLUGIN_VERSION = "2.1.0"
+PLUGIN_VERSION = "2.2.0"
 PLUGIN_AUTHOR = "sevenlabs3d"
 
 # ---------------------------------------------------------------------------
 # Presets, Binding Systems, Print Modes & Patterns
 # ---------------------------------------------------------------------------
 NOTEBOOK_PRESETS: Dict[str, Dict[str, Any]] = {
-    "ci_medio": {"name": "Caderno Inteligente Médio", "w": 190.0, "h": 255.0, "discs": 9, "pitch": 25.4, "corner": 8.0},
-    "ci_a5": {"name": "Caderno Inteligente A5", "w": 155.0, "h": 220.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
-    "ci_grande": {"name": "Caderno Inteligente Grande", "w": 215.0, "h": 280.0, "discs": 11, "pitch": 25.4, "corner": 8.0},
-    "hp_classic": {"name": "Happy Planner Classic", "w": 178.0, "h": 235.0, "discs": 9, "pitch": 25.4, "corner": 7.0},
-    "hp_mini": {"name": "Happy Planner Mini", "w": 117.0, "h": 178.0, "discs": 7, "pitch": 25.4, "corner": 6.0},
-    "a5_std": {"name": "ISO A5 Notebook", "w": 152.0, "h": 214.0, "discs": 8, "pitch": 25.4, "corner": 6.0},
-    "a6_pocket": {"name": "ISO A6 Pocket", "w": 110.0, "h": 152.0, "discs": 6, "pitch": 25.4, "corner": 6.0},
-    "b5_study": {"name": "ISO B5 Study", "w": 182.0, "h": 257.0, "discs": 9, "pitch": 25.4, "corner": 7.0},
-    "a4_pro": {"name": "ISO A4 Pro", "w": 214.0, "h": 300.0, "discs": 11, "pitch": 25.4, "corner": 8.0},
-    "memo_a6_top": {"name": "A6 Top-Bound Notepad (Memo)", "w": 108.0, "h": 152.0, "discs": 4, "pitch": 25.4, "corner": 7.0, "edge": "top"},
-    "memo_a7_top": {"name": "A7 Pocket Notepad (Memo)", "w": 82.0, "h": 115.0, "discs": 3, "pitch": 25.4, "corner": 6.0, "edge": "top"},
-    "custom": {"name": "Custom Size", "w": 160.0, "h": 220.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
+    "ci_medio": {"name": "Discbound Medium (CI)", "pt": "Caderno Inteligente Médio", "w": 190.0, "h": 255.0, "discs": 9, "pitch": 25.4, "corner": 8.0},
+    "ci_a5": {"name": "Discbound A5 (CI)", "pt": "Caderno Inteligente A5", "w": 155.0, "h": 220.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
+    "ci_grande": {"name": "Discbound Large (CI)", "pt": "Caderno Inteligente Grande", "w": 215.0, "h": 280.0, "discs": 11, "pitch": 25.4, "corner": 8.0},
+    "hp_classic": {"name": "Happy Planner Classic", "pt": "Happy Planner Classic", "w": 178.0, "h": 235.0, "discs": 9, "pitch": 25.4, "corner": 7.0},
+    "hp_mini": {"name": "Happy Planner Mini", "pt": "Happy Planner Mini", "w": 117.0, "h": 178.0, "discs": 7, "pitch": 25.4, "corner": 6.0},
+    "a5_std": {"name": "ISO A5 Notebook", "pt": "Caderno ISO A5", "w": 152.0, "h": 214.0, "discs": 8, "pitch": 25.4, "corner": 6.0},
+    "a5_plus": {"name": "ISO A5+ Overhang (A5 Inside)", "pt": "ISO A5+ Com Sobra (Miolo A5)", "w": 158.0, "h": 226.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
+    "a6_pocket": {"name": "ISO A6 Pocket", "pt": "ISO A6 Bolso", "w": 110.0, "h": 152.0, "discs": 6, "pitch": 25.4, "corner": 6.0},
+    "a6_plus": {"name": "ISO A6+ Overhang (A6 Inside)", "pt": "ISO A6+ Com Sobra (Miolo A6)", "w": 115.0, "h": 164.0, "discs": 6, "pitch": 25.4, "corner": 6.0},
+    "b5_study": {"name": "ISO B5 Study", "pt": "ISO B5 Estudo", "w": 182.0, "h": 257.0, "discs": 9, "pitch": 25.4, "corner": 7.0},
+    "a4_pro": {"name": "ISO A4 Pro", "pt": "ISO A4 Pro", "w": 214.0, "h": 300.0, "discs": 11, "pitch": 25.4, "corner": 8.0},
+    "memo_a6_top": {"name": "A6 Top-Bound Notepad (Memo)", "pt": "Bloco A6 Topo (Memo)", "w": 108.0, "h": 152.0, "discs": 4, "pitch": 25.4, "corner": 7.0, "edge": "top"},
+    "memo_a7_top": {"name": "A7 Pocket Notepad (Memo)", "pt": "Bloco A7 Bolso (Memo)", "w": 82.0, "h": 115.0, "discs": 3, "pitch": 25.4, "corner": 6.0, "edge": "top"},
+    "custom": {"name": "Custom Size", "pt": "Tamanho Personalizado", "w": 160.0, "h": 220.0, "discs": 8, "pitch": 25.4, "corner": 7.0},
 }
 
 BINDING_SYSTEMS = [
     {"id": "discs", "en": "Discs (Mushroom Slots)", "pt": "Discos (Furo Cogumelo)"},
     {"id": "wireo_21", "en": "Wire-O 2:1 (Double Loop)", "pt": "Wire-O 2:1 (Duplo Anel)"},
     {"id": "wireo_31", "en": "Wire-O 3:1 (Fine Loop)", "pt": "Wire-O 3:1 (Passo Fino)"},
-    {"id": "spiral_41", "en": "Spiral 4:1 (Round Holes)", "pt": "Espiral 4:1 (Furos Redondos)"},
+    {"id": "spiral_41", "en": "Spiral 4:1 (6.35mm Pitch)", "pt": "Espiral 4:1 (Passo 6,35mm)"},
+    {"id": "spiral_6mm", "en": "Spiral 6mm (BR Standard)", "pt": "Espiral 6mm (Padrão BR)"},
     {"id": "binder_6", "en": "6-Ring Binder (A5/A6)", "pt": "Fichário 6 Argolas (A5/A6)"},
+    {"id": "custom_holes", "en": "Custom Pitch Holes", "pt": "Furação Personalizada"},
 ]
 
 COVER_STYLES = [
@@ -97,6 +105,7 @@ COVER_STYLES = [
     {"id": "embossed", "en": "3D Tactile Embossed", "pt": "Alto-Relevo 3D Tátil"},
     {"id": "debossed", "en": "Debossed / Engraved", "pt": "Baixo-Relevo / Gravado"},
     {"id": "layer_swap", "en": "Layer Swap (No AMS!)", "pt": "Troca de Camada (Sem AMS!)"},
+    {"id": "cutout", "en": "Cutout / Peek-Through Stencil", "pt": "Vazado / Stencil (Folha Aparece)"},
 ]
 
 PATTERNS = [
@@ -108,6 +117,9 @@ PATTERNS = [
     {"id": "stripes", "en": "Candy Stripes & Badge", "pt": "Listras & Emblema"},
     {"id": "polka", "en": "Classic Polka Dots", "pt": "Poá Clássico"},
     {"id": "minimal", "en": "Executive Minimal", "pt": "Minimalista Executivo"},
+    {"id": "tri_gradient", "en": "Triangle Cutout Gradient", "pt": "Triângulos em Degradê (Vazado)"},
+    {"id": "floral_bold", "en": "Bold Botanical Silhouette", "pt": "Floral Botânico Bold"},
+    {"id": "math_chalk", "en": "Math & Geometry Study", "pt": "Fórmulas & Geometria"},
 ]
 
 DISC_STYLES = [
@@ -284,7 +296,7 @@ def _list_system_fonts() -> List[Dict[str, str]]:
             if label not in seen_labels:
                 seen_labels[label] = full_path
     out = [{"label": k, "path": v} for k, v in sorted(seen_labels.items(), key=lambda kv: kv[0].lower())]
-    return out[:250]
+    return out
 
 
 def _find_font_path(font_style: str) -> Optional[str]:
@@ -559,6 +571,26 @@ def _compute_binding_holes(
         holes = [_ShpPoint(hx, y).buffer(r, quad_segs=14) for y in ys]
         return holes, ys, 8.0
 
+    if binding_type == "spiral_6mm":
+        p = 6.0  # Brazilian standard 6mm pitch (Lassane / Excentrix / Marpax)
+        n = max(8, int((h - 12.0) // p) + 1)
+        span = (n - 1) * p
+        ys = [-span * 0.5 + i * p for i in range(n)]
+        hx = edge_x + 4.5 * s
+        r = max(1.4, 2.0 + t * 0.5)
+        holes = [_ShpPoint(hx, y).buffer(r, quad_segs=14) for y in ys]
+        return holes, ys, 8.0
+
+    if binding_type == "custom_holes":
+        p = float(np.clip(pitch if pitch > 0 else 8.467, 5.0, 32.0))
+        n = max(4, int((h - 14.0) // p) + 1)
+        span = (n - 1) * p
+        ys = [-span * 0.5 + i * p for i in range(n)]
+        hx = edge_x + 4.8 * s
+        r = max(1.4, 2.0 + t * 0.5)
+        holes = [_ShpPoint(hx, y).buffer(r, quad_segs=14) for y in ys]
+        return holes, ys, 9.0
+
     if binding_type == "binder_6":
         # Standard 6-ring Filofax/A5/A6 layout: 3+3 grouped 6.0mm holes
         gap_mid = 70.0 if h >= 195.0 else 51.0
@@ -606,6 +638,29 @@ def _build_cover_base(
     # Count open holes cleanly
     open_holes = sum(1 for hpoly in holes if punched.intersection(hpoly).area < 0.1)
     return punched, ys, open_holes, spine_margin
+
+
+def _cut_elastic_slots(
+    cover_poly: _ShpPolygon,
+    w: float,
+    h: float,
+    elastic_w: float = 9.0,
+    binding_edge: str = "left",
+    right_side: bool = False,
+) -> _ShpPolygon:
+    """Cuts 2 clean vertical/horizontal rounded slots near the fore-edge for a flat elastic closure band."""
+    ew = float(np.clip(elastic_w, 5.0, 16.0))
+    slot_th = 2.2
+    if binding_edge == "top":
+        sy = -h * 0.5 + 14.0
+        xs = [-w * 0.24, w * 0.24]
+        slots = [_rounded_rect(x - ew * 0.5, sy - slot_th * 0.5, x + ew * 0.5, sy + slot_th * 0.5, 0.9) for x in xs]
+    else:
+        fore_sign = -1.0 if right_side else 1.0
+        sx = fore_sign * (w * 0.5 - 14.0)
+        ys = [-h * 0.24, h * 0.24]
+        slots = [_rounded_rect(sx - slot_th * 0.5, y - ew * 0.5, sx + slot_th * 0.5, y + ew * 0.5, 0.9) for y in ys]
+    return cover_poly.difference(_shp_unary_union(slots)).buffer(0)
 
 
 # ---------------------------------------------------------------------------
@@ -704,6 +759,46 @@ def _build_pattern_layers(pattern_id: str, w: float, h: float) -> List[Optional[
                 x += step
             y += step * 0.92
             row += 1
+    elif pattern_id == "tri_gradient":
+        step = 13.5
+        cols_n = int((w - 28.0) // step)
+        rows_n = int((h - 24.0) // step)
+        x0 = -w * 0.5 + 18.0
+        y0 = -((rows_n - 1) * step) * 0.5
+        for ci in range(max(1, cols_n)):
+            frac = ci / max(1, cols_n - 1)
+            r_tri = 2.0 + frac * 4.4
+            cx = x0 + ci * step
+            for ri in range(max(1, rows_n)):
+                cy = y0 + ri * step
+                ang0 = 90.0 if ((ci + ri) % 2 == 0) else -90.0
+                pts = [
+                    (cx + math.cos(math.radians(ang0 + k * 120.0)) * r_tri,
+                     cy + math.sin(math.radians(ang0 + k * 120.0)) * r_tri)
+                    for k in range(3)
+                ]
+                c1.append(_ShpPolygon(pts))
+    elif pattern_id == "floral_bold":
+        cols_x = [-w * 0.28, 0.0, w * 0.28]
+        for idx_c, sx in enumerate(cols_x):
+            pts = [(sx + math.sin(k * 0.7 + idx_c) * 9.0, -h * 0.44 + k * (h * 0.88 / 12.0)) for k in range(13)]
+            c1.append(_ShpLineString(pts).buffer(2.2, quad_segs=8))
+            for k in range(1, 12, 2):
+                px, py = pts[k]
+                bl, ct = _make_flower(px + (10.0 if (k % 4 == 1) else -10.0), py, 11.5, petals=5, rot_deg=k * 17.0)
+                c1.append(bl)
+                c2.append(ct)
+    elif pattern_id == "math_chalk":
+        wpts = [(-w * 0.36 + k * (w * 0.72 / 36.0), h * 0.28 + math.sin(k * 0.45) * 11.0) for k in range(37)]
+        c1.append(_ShpLineString(wpts).buffer(1.4, quad_segs=6))
+        tpts = [(-w * 0.24, -h * 0.12), (-w * 0.02, h * 0.10), (w * 0.18, -h * 0.12)]
+        c1.append(_ShpPolygon(tpts).boundary.buffer(1.5, quad_segs=6))
+        c1.append(_ShpPoint(w * 0.22, h * 0.05).buffer(16.0, quad_segs=20).boundary.buffer(1.5, quad_segs=6))
+        for cx, cy in [(-w * 0.24, -h * 0.30), (w * 0.22, -h * 0.28), (-w * 0.22, h * 0.12)]:
+            c1.append(_ShpLineString([(cx - 9, cy), (cx + 9, cy)]).buffer(1.4, quad_segs=6))
+            c1.append(_ShpLineString([(cx, cy - 9), (cx, cy + 9)]).buffer(1.4, quad_segs=6))
+        ipts = [(math.cos(t) * 18.0, -h * 0.28 + math.sin(2 * t) * 8.5) for t in np.linspace(0, 2 * math.pi, 48)]
+        c1.append(_ShpLineString(ipts).buffer(1.5, quad_segs=6))
     else:  # minimal
         c1.append(_shp_box(-w * 0.5, h * 0.36, w * 0.5, h * 0.39))
         c2.append(_shp_box(-w * 0.5, -h * 0.39, w * 0.5, -h * 0.36))
@@ -1003,8 +1098,19 @@ def _vectorize_rgb_image(
     h, w, _ = rgb.shape
     pixels = rgb.reshape(-1, 3).astype(np.float32)
 
-    step = max(1, len(pixels) // 4500)
-    sample = pixels[::step]
+    # Prefer interior (non-antialiased) pixels for K-means so edge halos never muddy true filament colors
+    rgb_f = rgb.astype(np.float32)
+    if h >= 3 and w >= 3:
+        dx = np.max(np.abs(rgb_f[:, 1:, :] - rgb_f[:, :-1, :]), axis=2)
+        dy = np.max(np.abs(rgb_f[1:, :, :] - rgb_f[:-1, :, :]), axis=2)
+        flat_mask = np.zeros((h, w), dtype=bool)
+        flat_mask[:-1, :-1] = (dx[:-1, :] < 18.0) & (dy[:, :-1] < 18.0)
+        flat_px = pixels[flat_mask.ravel()]
+        pool = flat_px if len(flat_px) >= 600 else pixels
+    else:
+        pool = pixels
+    step = max(1, len(pool) // 4500)
+    sample = pool[::step]
     # Deterministic K-means++ seeding (brightest first)
     centers = [sample[int(np.argmax(np.sum(sample, axis=1)))]]
     for _ in range(1, k):
@@ -1027,6 +1133,19 @@ def _vectorize_rgb_image(
         sub = pixels[i0:i0 + chunk]
         labels[i0:i0 + chunk] = np.argmin(np.linalg.norm(sub[:, None, :] - centers_arr[None, :, :], axis=2), axis=1)
     labels = labels.reshape(h, w)
+    # 3x3 majority filter: removes 1px anti-aliasing halo specks & concentric gray rings cleanly
+    if h >= 3 and w >= 3 and k <= 16:
+        pad_l = np.pad(labels, 1, mode="edge")
+        votes = np.zeros((k, h, w), dtype=np.uint8)
+        for dy in range(3):
+            for dx in range(3):
+                nb = pad_l[dy:dy + h, dx:dx + w]
+                for ci in range(k):
+                    votes[ci] += (nb == ci)
+        # Snap only pixels with < 4 same-color neighbors in 3x3 window (preserves thin 2px stems!)
+        own_votes = votes[labels, np.arange(h)[:, None], np.arange(w)[None, :]]
+        maj = np.argmax(votes, axis=0).astype(np.int32)
+        labels = np.where(own_votes < 4, maj, labels)
 
     # Auto-detect background as most frequent border pixel unless user picked one
     border = np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]])
@@ -1088,11 +1207,11 @@ def _vectorize_rgb_image(
                     holes.append(hpts)
             if len(ext) >= 4:
                 poly = _ShpPolygon(ext, holes).buffer(0)
-                if poly.area >= 1.2:
+                if poly.area >= 0.35:
                     polys.append(poly)
         if polys:
-            u = _shp_unary_union(polys).simplify(0.20, preserve_topology=True).buffer(0)
-            if not u.is_empty and u.area >= 1.2:
+            u = _shp_unary_union(polys).simplify(0.12, preserve_topology=True).buffer(0)
+            if not u.is_empty and u.area >= 0.35:
                 layers.append((u, eff_hex, ci))
 
     return layers, palette_info, detected_bg_hex
@@ -1312,6 +1431,51 @@ def _build_disc_mesh(
         _extrude_poly_2d(bevel_ring, 4.05, 4.40),
     ]
     return _merge_meshes(base_parts), None
+
+
+def _build_disc_two_piece_meshes(
+    cx_rim: float,
+    cy_rim: float,
+    cx_core: float,
+    cy_core: float,
+    dia: float = 28.0,
+    style: str = "star",
+    snap_tol: float = 0.15,
+) -> Tuple[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]:
+    """
+    2-Piece Support-Free Snap-Together Disc (prints 100% flat on PEI with ZERO supports
+    and enables 2-color discs even on single-extruder printers without AMS!).
+    """
+    r_outer = dia * 0.5
+    lip_w = max(2.2, min(3.2, dia * 0.105))
+    r_inner = r_outer - lip_w
+    tol = float(np.clip(snap_tol, 0.05, 0.35))
+
+    outer_c = _ShpPoint(cx_rim, cy_rim).buffer(r_outer, quad_segs=28)
+    shelf_hole = _ShpPoint(cx_rim, cy_rim).buffer(max(3.0, r_inner - 1.2), quad_segs=28)
+    core_bore = _ShpPoint(cx_rim, cy_rim).buffer(r_inner, quad_segs=28)
+    rim_parts = [
+        _extrude_poly_2d(outer_c.difference(shelf_hole).buffer(0), 0.0, 1.0),
+        _extrude_poly_2d(outer_c.difference(core_bore).buffer(0), 1.0, 4.4),
+    ]
+
+    r_core = max(3.5, r_inner - tol)
+    core_disk = _ShpPoint(cx_core, cy_core).buffer(r_core, quad_segs=28)
+    cut: Optional[Any] = None
+    if style == "ring":
+        cut = _ShpPoint(cx_core, cy_core).buffer(r_core * 0.58, quad_segs=20)
+    elif style in ("heart", "dual_heart"):
+        cut = _make_heart(cx_core, cy_core, r_core * 1.15)
+    elif style in ("star", "dual_celestial"):
+        cut = _make_star(cx_core, cy_core, r_core * 0.68, r_core * 0.28, 5, 90.0)
+    elif style == "flower":
+        bl, _ = _make_flower(cx_core, cy_core, r_core * 0.62, 5, 18.0)
+        cut = bl.union(_ShpPoint(cx_core, cy_core).buffer(r_core * 0.20, quad_segs=10)).buffer(0)
+    elif style == "hex":
+        cut = _make_star(cx_core, cy_core, r_core * 0.62, r_core * 0.62, 6, 30.0)
+    core_poly = core_disk.difference(cut).buffer(0) if (cut is not None and not cut.is_empty) else core_disk
+    core_mesh = _extrude_poly_2d(core_poly, 0.0, 2.4)
+    return _merge_meshes(rim_parts), core_mesh
 
 
 # ---------------------------------------------------------------------------
@@ -1839,7 +2003,7 @@ class DiscboundEngine:
             binding_edge = "left"
         cover_copies = int(np.clip(params.get("cover_copies", 1), 1, 4))
         num_discs = int(np.clip(params.get("num_discs", pr["discs"]), 2, 16))
-        pitch = float(np.clip(params.get("pitch", pr["pitch"]), 18.0, 32.0))
+        pitch = float(np.clip(params.get("custom_pitch", params.get("pitch", 12.7)) if binding_type == "custom_holes" else params.get("pitch", pr["pitch"]), 5.0, 32.0))
         corner_r = float(np.clip(params.get("corner_r", pr["corner"]), 0.0, 20.0))
         cover_th = float(np.clip(params.get("cover_thickness", 1.8), 1.0, 4.0))
         tol = float(np.clip(params.get("slot_tolerance", 0.0), -0.45, 0.45))
@@ -1902,6 +2066,11 @@ class DiscboundEngine:
 
         disc_dia = float(np.clip(params.get("disc_dia", 28.0), 18.0, 45.0))
         disc_style = str(params.get("disc_style") or "solid")
+        disc_two_piece = bool(params.get("disc_two_piece", False))
+        disc_snap_tol = float(np.clip(params.get("disc_snap_tol", 0.15), 0.05, 0.35))
+        elastic_slots = str(params.get("elastic_slots") or "none")
+        elastic_width_mm = float(np.clip(params.get("elastic_width_mm", 9.0), 5.0, 16.0))
+        line_thicken_mm = float(np.clip(params.get("line_thicken_mm", 0.0), 0.0, 0.5))
         inc_front = bool(params.get("inc_front", True))
         inc_back = bool(params.get("inc_back", False))
         inc_discs = bool(params.get("inc_discs", binding_type == "discs"))
@@ -2077,6 +2246,34 @@ class DiscboundEngine:
         if text_poly is not None:
             clean_art.append((text_poly, text_hex, True, None))
 
+        # Optional Line Thickening (+0.0 to +0.5 mm) & Thin-Line Printability Check (< 0.38 mm for 0.4mm nozzle)
+        if line_thicken_mm > 0.005 and clean_art:
+            thickened = []
+            for ag, ahx, is_txt, cz in clean_art:
+                tg = ag.buffer(line_thicken_mm, join_style=2).intersection(art_clip).buffer(0)
+                if tg is not None and not tg.is_empty and tg.area > 0.4:
+                    thickened.append((tg, ahx, is_txt, cz))
+            clean_art = thickened
+
+        thin_line_pct = 0.0
+        thin_line_warning = False
+        if clean_art:
+            total_art_area = sum(g.area for g, _, _, _ in clean_art)
+            if total_art_area > 1.0:
+                surviving_area = 0.0
+                for g, _, _, _ in clean_art:
+                    eroded = g.buffer(-0.19)
+                    if eroded is not None and not eroded.is_empty:
+                        surviving_area += eroded.buffer(0.19).intersection(g).area
+                thin_line_pct = round(max(0.0, min(100.0, (1.0 - surviving_area / total_art_area) * 100.0)), 1)
+                thin_line_warning = thin_line_pct >= 8.0
+
+        if elastic_slots == "both":
+            cover_base = _cut_elastic_slots(
+                cover_base, cover_w, cover_h, elastic_width_mm,
+                binding_edge=binding_edge, right_side=(binding_edge == "right"),
+            )
+
         # 4. Build 3D objects using selected Print Technique
         objects: List[Dict[str, Any]] = []
         layer_swaps: List[Dict[str, Any]] = []
@@ -2090,7 +2287,7 @@ class DiscboundEngine:
             if cover_style == "facedown" and all_art_union is not None and not all_art_union.is_empty:
                 m_base = _shp_aff.scale(cover_base, xfact=-1.0, yfact=1.0, origin=(0.0, 0.0))
                 m_art = _shp_aff.scale(all_art_union, xfact=-1.0, yfact=1.0, origin=(0.0, 0.0))
-                v_bot, t_bot = _extrude_poly_2d(m_base.difference(m_art).buffer(0), 0.0, inlay_d)
+                v_bot, t_bot = _extrude_poly_2d(m_base.difference(m_art.buffer(0.01)).buffer(0), 0.0, inlay_d)
                 v_top, t_top = _extrude_poly_2d(m_base, inlay_d, cover_th)
                 vb, tb = _merge_meshes([(v_bot, t_bot), (v_top, t_top)])
                 objects.append({"name": "FrontCover_Base", "v": vb, "t": tb, "color": base_hex})
@@ -2136,6 +2333,19 @@ class DiscboundEngine:
                     })
                     cur_z = z1
 
+            elif cover_style == "cutout" and all_art_union is not None and not all_art_union.is_empty:
+                inner_window = _rounded_rect(
+                    -cover_w * 0.5 + 6.0, -cover_h * 0.5 + 6.0,
+                    cover_w * 0.5 - 6.0, cover_h * 0.5 - 6.0,
+                    max(2.0, corner_r - 3.0),
+                )
+                safe_cut = all_art_union.intersection(inner_window).intersection(art_clip).buffer(0)
+                punched_cut = cover_base.difference(safe_cut).buffer(0)
+                if punched_cut.is_empty:
+                    punched_cut = cover_base
+                vb, tb = _extrude_poly_2d(punched_cut, 0.0, cover_th)
+                objects.append({"name": "FrontCover_Cutout", "v": vb, "t": tb, "color": base_hex})
+
             else:
                 # Tactile Embossed Relief (Face-Up) or Solid cover
                 vb, tb = _extrude_poly_2d(cover_base, 0.0, cover_th)
@@ -2167,6 +2377,11 @@ class DiscboundEngine:
                 cover_w, cover_h, binding_type, num_discs, pitch, corner_r, tol,
                 right_side=(binding_edge == "left"), binding_edge=binding_edge
             )
+            if elastic_slots in ("back", "both"):
+                back_base = _cut_elastic_slots(
+                    back_base, cover_w, cover_h, elastic_width_mm,
+                    binding_edge=binding_edge, right_side=(binding_edge == "left"),
+                )
             for cp_idx in range(1, cover_copies + 1):
                 back_poly = _shp_aff.translate(back_base, xoff=cursor_x)
                 v_bk, t_bk = _extrude_poly_2d(back_poly, 0.0, cover_th)
@@ -2191,27 +2406,43 @@ class DiscboundEngine:
             disc_acc_parts = []
             disc_icon_id = str(params.get("disc_icon_id") or "__alternate__")
             custom_icons_list = list(custom_icons_map.values())
-            for i in range(n_d):
-                r_i, c_i = divmod(i, cols)
-                if disc_icon_id == "__alternate__" and custom_icons_list:
-                    d_ic = custom_icons_list[i % len(custom_icons_list)]
-                elif disc_icon_id in custom_icons_map:
-                    d_ic = custom_icons_map[disc_icon_id]
-                else:
-                    d_ic = custom_icon_poly
-                bm_d, acc_d = _build_disc_mesh(x0_d + c_i * step_d, y0_d + r_i * step_d, disc_dia, disc_style, custom_icon=d_ic)
-                d_col = RAINBOW_DISCS_HEX[i % len(RAINBOW_DISCS_HEX)] if disc_rainbow else disc_hex
-                disc_by_color.setdefault(d_col, []).append(bm_d)
-                if acc_d is not None:
-                    disc_acc_parts.append(acc_d)
-            for idx_c, (d_col, d_parts) in enumerate(disc_by_color.items()):
-                vd, td = _merge_meshes(d_parts)
-                suffix = f"_Color{idx_c+1}" if disc_rainbow else ""
-                objects.append({"name": f"BindingDiscs_x{len(d_parts)}_{int(disc_dia)}mm{suffix}", "v": vd, "t": td, "color": d_col})
-            if disc_acc_parts:
-                va_d, ta_d = _merge_meshes(disc_acc_parts)
-                objects.append({"name": f"BindingDiscs_Inlay_x{n_d}", "v": va_d, "t": ta_d, "color": disc_accent_hex})
-            cursor_x += cols * step_d + gap
+            if disc_two_piece:
+                rim_parts, core_parts = [], []
+                core_x_off = cols * step_d + 8.0
+                for i in range(n_d):
+                    r_i, c_i = divmod(i, cols)
+                    rx = x0_d + c_i * step_d
+                    ry = y0_d + r_i * step_d
+                    rm_m, cr_m = _build_disc_two_piece_meshes(rx, ry, rx + core_x_off, ry, disc_dia, disc_style, disc_snap_tol)
+                    rim_parts.append(rm_m)
+                    core_parts.append(cr_m)
+                vr, tr = _merge_meshes(rim_parts)
+                vc, tc = _merge_meshes(core_parts)
+                objects.append({"name": f"BindingDiscs_OuterRim_x{n_d}_{int(disc_dia)}mm", "v": vr, "t": tr, "color": disc_hex})
+                objects.append({"name": f"BindingDiscs_InnerCore_x{n_d}_{int(disc_dia)}mm", "v": vc, "t": tc, "color": disc_accent_hex})
+                cursor_x += core_x_off + cols * step_d + gap
+            else:
+                for i in range(n_d):
+                    r_i, c_i = divmod(i, cols)
+                    if disc_icon_id == "__alternate__" and custom_icons_list:
+                        d_ic = custom_icons_list[i % len(custom_icons_list)]
+                    elif disc_icon_id in custom_icons_map:
+                        d_ic = custom_icons_map[disc_icon_id]
+                    else:
+                        d_ic = custom_icon_poly
+                    bm_d, acc_d = _build_disc_mesh(x0_d + c_i * step_d, y0_d + r_i * step_d, disc_dia, disc_style, custom_icon=d_ic)
+                    d_col = RAINBOW_DISCS_HEX[i % len(RAINBOW_DISCS_HEX)] if disc_rainbow else disc_hex
+                    disc_by_color.setdefault(d_col, []).append(bm_d)
+                    if acc_d is not None:
+                        disc_acc_parts.append(acc_d)
+                for idx_c, (d_col, d_parts) in enumerate(disc_by_color.items()):
+                    vd, td = _merge_meshes(d_parts)
+                    suffix = f"_Color{idx_c+1}" if disc_rainbow else ""
+                    objects.append({"name": f"BindingDiscs_x{len(d_parts)}_{int(disc_dia)}mm{suffix}", "v": vd, "t": td, "color": d_col})
+                if disc_acc_parts:
+                    va_d, ta_d = _merge_meshes(disc_acc_parts)
+                    objects.append({"name": f"BindingDiscs_Inlay_x{n_d}", "v": va_d, "t": ta_d, "color": disc_accent_hex})
+                cursor_x += cols * step_d + gap
 
         if inc_bookmark:
             bm = _shp_aff.translate(_build_bookmark_poly(cover_h, binding_type, num_discs, pitch, tol), xoff=cursor_x - cover_w * 0.5 + 22.0)
@@ -2383,6 +2614,8 @@ class DiscboundEngine:
                 "holes_total": len(hole_ys),
                 "holes_open": int(open_holes),
                 "fits_bed": bool(fits_bed),
+                "thin_line_pct": thin_line_pct,
+                "thin_line_warning": thin_line_warning,
             },
             "meta": {
                 "cover_w": cover_w,
@@ -2524,34 +2757,38 @@ def build_ui_html() -> str:
     bgtex_json = json.dumps(BG_TEXTURES, ensure_ascii=False)
     scatter_json = json.dumps(SCATTER_TYPES, ensure_ascii=False)
     frames_json = json.dumps(ART_FRAMES, ensure_ascii=False)
+    ai_presets_json = json.dumps(AI_PROMPT_PRESETS, ensure_ascii=False)
 
     return """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>Orca Discbound Notebook Studio v2.0.0</title>
+<title>Orca Discbound Notebook Studio v2.2.0</title>
 <style>
-:root {
+:root, [data-theme="light"] {
+  color-scheme: light;
   --bg: #f6f7fb; --panel: #ffffff; --panel2: #f8fafc; --border: #e2e8f0;
   --text: #0f172a; --muted: #64748b; --accent: #db2777; --accent-h: #be185d;
   --accent-soft: #fce7f3; --teal: #0d9488; --ok: #059669; --ok-bg: #ecfdf5;
   --warn: #d97706; --vp3d: #eef2f7; --chip-bg: #f1f5f9;
 }
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b1120; --panel: #111827; --panel2: #182235; --border: #273549;
   --text: #f1f5f9; --muted: #94a3b8; --accent: #f472b6; --accent-h: #ec4899;
   --accent-soft: rgba(244,114,182,.16); --teal: #14b8a6; --ok: #34d399; --ok-bg: rgba(16,185,129,.14);
   --warn: #fbbf24; --vp3d: #0f172a; --chip-bg: #1e293b;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; background: var(--bg); color: var(--text); font-size: 12.5px; overflow: hidden; }
+html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; background: var(--bg) !important; color: var(--text) !important; font-size: 12.5px; overflow: hidden; }
 .app { display: flex; flex-direction: column; height: 100vh; }
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
-.brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; white-space: nowrap; color: var(--text) !important; }
+.brand span { color: var(--text); }
 .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .top-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .btn {
@@ -2574,14 +2811,16 @@ html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, Bl
 .lbl { display: block; font-size: 10.5px; font-weight: 600; color: var(--muted); margin: 6px 0 3px; }
 .row { display: flex; gap: 7px; align-items: center; }
 .row > * { flex: 1; min-width: 0; }
-input[type="text"], input[type="number"], select, textarea {
-  width: 100%; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--border);
-  background: var(--panel); color: var(--text); font-size: 11.5px; font-family: inherit;
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+  width: 100%; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--border) !important;
+  background-color: var(--panel) !important; color: var(--text) !important; font-size: 11.5px; font-family: inherit;
 }
+select option { background-color: var(--panel) !important; color: var(--text) !important; }
+.pal-item, .pal-item span { color: var(--text); }
 textarea { resize: vertical; min-height: 42px; }
 input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
 input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); cursor: pointer; padding: 2px; }
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--panel); padding: 3px; border-radius: 9px; border: 1px solid var(--border); margin-bottom: 7px; }
+.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; background: var(--panel); padding: 3px; border-radius: 9px; border: 1px solid var(--border); margin-bottom: 7px; }
 .seg button { border: none; background: transparent; color: var(--muted); padding: 5px 4px; border-radius: 7px; font-weight: 700; font-size: 11px; cursor: pointer; }
 .seg button.active { background: var(--accent); color: #fff; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -2591,7 +2830,8 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
 }
 .chip:hover, .chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 4px; }
-.chk { display: flex; align-items: center; gap: 5px; font-size: 11.5px; cursor: pointer; user-select: none; }
+.chk { display: flex; align-items: center; gap: 5px; font-size: 11.5px; cursor: pointer; user-select: none; color: var(--text) !important; }
+.chk span, .swap-box, .swap-row, .ai-pill-badge, details summary { color: var(--text) !important; }
 .chk input { accent-color: var(--accent); }
 .dropzone {
   border: 1.8px dashed var(--accent); border-radius: 10px; padding: 11px 8px; text-align: center;
@@ -2678,6 +2918,24 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
   box-shadow: 0 10px 26px rgba(0,0,0,.35); opacity: 0; pointer-events: none; transform: translateY(10px); transition: all .2s ease;
 }
 .toast.show { opacity: 1; transform: translateY(0); }
+.ai-studio { border: 1px solid var(--border); border-radius: 9px; padding: 7px 8px; margin-bottom: 7px; background: var(--panel2); }
+.ai-studio > summary { cursor: pointer; font-weight: 700; font-size: 11.5px; color: var(--accent); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.ai-studio > summary::-webkit-details-marker { display: none; }
+.ai-studio > summary::after { content: "▾"; font-size: 11px; opacity: .75; }
+.ai-studio[open] > summary::after { content: "▴"; }
+.ai-studio .ai-body { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
+.ai-subdetails { border: 1px dashed var(--border); border-radius: 7px; padding: 5px 7px; background: var(--panel); }
+.ai-subdetails > summary { cursor: pointer; font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.qa-bar.warn { background: rgba(217,119,6,.12); border-color: var(--warn); color: var(--warn); }
+.ai-pill-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); margin-bottom: 6px; font-size: 10.5px; }
+.ai-pill-badge { font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-bg { position: fixed; inset: 0; z-index: 200; background: rgba(15,23,42,.58); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; padding: 16px; }
+.modal-bg.open { display: flex; }
+.modal-card { width: 100%; max-width: 440px; max-height: 88vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.modal-title { font-size: 14px; font-weight: 800; color: var(--text); }
+.modal-sec { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+.modal-sec-title { font-size: 11.5px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -2685,7 +2943,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
   <div class="topbar">
     <div class="brand">
       <span>📓 Orca Discbound Notebook Studio</span>
-      <span class="badge">v2.1.0</span>
+      <span class="badge">v2.2.0</span>
     </div>
     <div class="top-actions">
       <button class="btn sm" id="btnUndo" title="Undo">↩</button>
@@ -2709,28 +2967,70 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
         <div class="card-title" data-i18n="sec_art">🎨 Cover Art &amp; Image Studio</div>
         <div class="seg" id="artSeg">
           <button data-mode="image" data-i18n="tab_img">📷 Image</button>
-          <button data-mode="pattern" class="active" data-i18n="tab_pat">✨ Patterns</button>
+          <button data-mode="ai" data-i18n="tab_ai">✨ AI</button>
+          <button data-mode="pattern" class="active" data-i18n="tab_pat">🎨 Patterns</button>
           <button data-mode="solid" data-i18n="tab_sol">🩷 Solid</button>
         </div>
 
         <div id="paneImage" style="display:none">
           <div class="dropzone" id="dropImg" data-i18n="drop_img">📤 Drop PNG / JPG here or click to upload</div>
           <input type="file" id="fileImg" accept="image/png,image/jpeg,image/webp" style="display:none"/>
-          <div id="imgControls" style="display:none;margin-top:6px">
-            <div class="row">
-              <div><label class="lbl"><span data-i18n="lbl_zoom">Zoom</span>: <span id="valZoom">100%</span></label><input type="range" id="rngZoom" min="35" max="240" step="5" value="100"/></div>
-              <div><label class="lbl" data-i18n="lbl_fill">Margin Fill</label><input type="color" id="colImgFill" value="#ffffff"/></div>
-            </div>
-            <div class="row" style="margin-top:5px">
-              <button class="btn sm" id="btnAutoTrim" data-i18n="btn_trim">✂ Trim</button>
-              <button class="btn sm" id="btnResetCrop" data-i18n="btn_center">⌖ Center</button>
-              <button class="btn sm" id="btnRemoveImg" style="color:#dc2626;border-color:#fca5a5" data-i18n="btn_del">🗑️ Remove</button>
-            </div>
-            <label class="lbl"><span data-i18n="lbl_colors">Filament Colors</span>: <span id="valImgC">5</span> (2–16)</label>
-            <input type="range" id="rngImgC" min="2" max="16" step="1" value="5"/>
-            <div class="lbl" data-i18n="lbl_pal_edit">Detected Palette (click color to remap or hide):</div>
-            <div class="pal-list" id="palList"></div>
+        </div>
+
+        <div id="paneAI" style="display:none">
+          <div class="ai-pill-bar">
+            <span class="ai-pill-badge" id="aiActiveBadge">🔑 Cloudflare AI · flux-1-schnell</span>
+            <button class="btn sm" id="btnRefreshAiCfg" style="flex:none;padding:3px 7px" title="Reload AI settings from OrcaSlicer Plugin Configuration">🔄</button>
           </div>
+          <div id="aiConfigHint" style="display:none;font-size:10px;line-height:1.35;padding:6px 8px;border-radius:7px;background:var(--accent-soft);color:var(--accent);margin-bottom:6px">
+            🔑 Configure your AI Provider &amp; API Key in <b>OrcaSlicer → Plugins → Orca Discbound Notebook Studio → Configuration</b> (or switch to Pollinations Free / Local Ollama).
+          </div>
+          <div class="row">
+            <div style="flex:1.25">
+              <label class="lbl" data-i18n="ai_style">3D-Print Prompt Preset</label>
+              <select id="selAiPreset"></select>
+            </div>
+            <div style="flex:0.95">
+              <label class="lbl" data-i18n="ai_palette">AI Palette</label>
+              <select id="selAiPalette">
+                <option value="ams4" selected>🎨 4-Color AMS Flat</option>
+                <option value="bw2">⚫ 2-Color B&amp;W</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="lbl" data-i18n="ai_subject">Subject / Quote / Name</label>
+            <input type="text" id="inpAiSubject" placeholder="e.g. lavender and wildflowers"/>
+          </div>
+          <details class="ai-subdetails" id="aiPromptDetails" style="margin-top:6px">
+            <summary data-i18n="ai_edit_prompt">📝 Edit Full Prompt (Pre-configured for 3D Print)</summary>
+            <textarea id="inpAiPrompt" rows="4" style="margin-top:5px;font-size:10.5px"></textarea>
+            <div style="margin-top:4px;display:flex;justify-content:flex-end">
+              <button class="btn sm" id="btnAiResetPrompt" data-i18n="ai_reset">↺ Reset Template</button>
+            </div>
+          </details>
+          <div class="row" style="margin-top:7px">
+            <button class="btn primary sm" id="btnAiGen" style="flex:1.5" data-i18n="ai_gen">✨ Generate Cover</button>
+            <button class="btn sm" id="btnAiCopyPrompt" style="flex:1" title="Copy ready-to-use prompt (no API key needed)" data-i18n="ai_copy">📋 Copy Prompt</button>
+          </div>
+          <div id="aiStatus" style="font-size:10.5px;color:var(--muted);display:none;line-height:1.35;margin-top:5px"></div>
+        </div>
+
+        <div id="imgControls" style="display:none;margin-top:7px">
+          <div class="row">
+            <div><label class="lbl"><span data-i18n="lbl_zoom">Zoom</span>: <span id="valZoom">100%</span></label><input type="range" id="rngZoom" min="35" max="240" step="5" value="100"/></div>
+            <div><label class="lbl" data-i18n="lbl_fill">Margin Fill</label><input type="color" id="colImgFill" value="#ffffff"/></div>
+          </div>
+          <div class="row" style="margin-top:5px">
+            <button class="btn sm" id="btnAutoTrim" data-i18n="btn_trim">✂ Trim</button>
+            <button class="btn sm" id="btnResetCrop" data-i18n="btn_center">⌖ Center</button>
+            <button class="btn sm" id="btnSaveImg" title="Download cover art as PNG" data-i18n="btn_save_img">💾 PNG</button>
+            <button class="btn sm" id="btnRemoveImg" style="color:#dc2626;border-color:#fca5a5" data-i18n="btn_del">🗑️ Remove</button>
+          </div>
+          <label class="lbl"><span data-i18n="lbl_colors">Filament Colors</span>: <span id="valImgC">5</span> (2–16)</label>
+          <input type="range" id="rngImgC" min="2" max="16" step="1" value="5"/>
+          <div class="lbl" data-i18n="lbl_pal_edit">Detected Palette (click color to remap or hide):</div>
+          <div class="pal-list" id="palList"></div>
         </div>
 
         <div id="panePattern">
@@ -2741,6 +3041,9 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
             <button class="chip" data-recipe="celestial">🌙 Celestial</button>
             <button class="chip" data-recipe="bauhaus">🎨 Bauhaus</button>
             <button class="chip" data-recipe="polka">🟣 Polka</button>
+            <button class="chip" data-recipe="tri_cutout">🔺 Cutout</button>
+            <button class="chip" data-recipe="floral_bold">🌿 Bold Floral</button>
+            <button class="chip" data-recipe="math_chalk">📐 Math Study</button>
           </div>
           <label class="lbl" data-i18n="lbl_pattern">Pattern</label>
           <select id="selPattern"></select>
@@ -2750,7 +3053,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
             <div><label class="lbl">Color 2</label><input type="color" id="col2" value="#fbbf24"/></div>
             <div><label class="lbl">Color 3</label><input type="color" id="col3" value="#f8fafc"/></div>
             <div><label class="lbl">Text</label><input type="color" id="colText" value="#fef08a"/></div>
-            <div><label class="lbl">Discs</label><input type="color" id="colDisc" value="#7c3aed"/></div>
+            
           </div>
         </div>
 
@@ -2818,6 +3121,22 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
             <select id="selPitch"><option value="25.4">25.4 mm (1" Universal)</option><option value="24.0">24.0 mm (Compact)</option></select>
           </div>
         </div>
+        <div class="row" id="customPitchRow" style="margin-top:4px;display:none">
+          <div><label class="lbl" data-i18n="lbl_cpitch">Custom Hole Pitch (mm)</label><input type="number" id="inpCustomPitch" min="5.0" max="32.0" step="0.5" value="12.7"/></div>
+        </div>
+        <div class="row" style="margin-top:5px">
+          <div style="flex:1.2"><label class="lbl" data-i18n="lbl_elastic">Elastic Closure Slots</label>
+            <select id="selElasticSlots">
+              <option value="none">None</option>
+              <option value="back">Back Cover (Classic)</option>
+              <option value="both">Front &amp; Back Covers</option>
+            </select>
+          </div>
+          <div style="flex:1;display:none" id="elasticWidthWrap">
+            <label class="lbl"><span data-i18n="lbl_elw">Band</span>: <span id="valElasticW">9 mm</span></label>
+            <input type="range" id="rngElasticW" min="5" max="16" step="1" value="9"/>
+          </div>
+        </div>
         <label class="lbl"><span data-i18n="lbl_tol">Hole / Slot Tolerance</span>: <span id="valTol">+0.00 mm</span></label>
         <input type="range" id="rngTol" min="-0.40" max="0.40" step="0.05" value="0"/>
       </div>
@@ -2831,6 +3150,10 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           <input type="range" id="rngRelief" min="0.2" max="1.6" step="0.2" value="0.6"/>
           <label class="chk" style="margin-top:5px"><input type="checkbox" id="chkSpineSafe" checked/><span data-i18n="chk_spinesafe">Spine Snap-Fit Safe Zone (easy disc snap)</span></label>
         </div>
+        <div style="margin-top:5px">
+          <label class="lbl"><span data-i18n="lbl_thicken">Thicken Thin Lines (&lt;0.4mm fix)</span>: <span id="valThicken">+0.00 mm</span></label>
+          <input type="range" id="rngThicken" min="0" max="0.50" step="0.05" value="0"/>
+        </div>
         <div class="swap-box" id="swapBox" style="display:none"></div>
       </div>
 
@@ -2840,6 +3163,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
         <textarea id="inpText" placeholder="PLANNER&#10;2027"></textarea>
         <div class="row" style="margin-top:4px">
           <div><label class="lbl" data-i18n="lbl_font">Font</label>
+            <input type="text" id="inpFontSearch" placeholder="🔍 Search fonts..." style="margin-bottom:4px;font-size:11px;padding:4px 7px"/>
             <select id="selFont">
               <option value="playful">Playful Rounded</option>
               <option value="serif">Classic Serif</option>
@@ -2884,8 +3208,21 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           </div>
           <div><label class="lbl" data-i18n="lbl_dstyle">Disc Style</label><select id="selDiscStyle"></select></div>
         </div>
-        <div class="row" id="discAccentRow" style="margin-top:5px;display:none">
-          <div><label class="lbl" data-i18n="lbl_dacc">Dual-Sided Inlay Color</label><input type="color" id="colDiscAccent" value="#fbbf24"/></div>
+        <div class="row" style="margin-top:5px">
+          <div>
+            <label class="lbl" data-i18n="lbl_dcol">Disc Color</label>
+            <div style="display:flex;gap:4px;align-items:center">
+              <input type="color" id="colDisc" value="#7c3aed" style="width:36px;flex:none;padding:2px"/>
+              <input type="text" id="hexDisc" value="#7C3AED" maxlength="7" placeholder="#7C3AED" style="font-family:monospace;font-size:11px;text-transform:uppercase;min-width:0"/>
+            </div>
+          </div>
+          <div id="discAccentRow" style="display:none">
+            <label class="lbl" data-i18n="lbl_dacc">Dual-Sided Inlay Color</label>
+            <div style="display:flex;gap:4px;align-items:center">
+              <input type="color" id="colDiscAccent" value="#fbbf24" style="width:36px;flex:none;padding:2px"/>
+              <input type="text" id="hexDiscAccent" value="#FBBF24" maxlength="7" placeholder="#FBBF24" style="font-family:monospace;font-size:11px;text-transform:uppercase;min-width:0"/>
+            </div>
+          </div>
         </div>
         <div id="discCustomRow" style="margin-top:6px;display:none">
           <label class="lbl" data-i18n="lbl_dicon">Disc Custom Icon</label>
@@ -2895,6 +3232,11 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           </div>
         </div>
         <div style="margin-top:5px"><label class="chk"><input type="checkbox" id="chkRainbowDiscs"/><span data-i18n="chk_rainbow">🌈 Pastel Rainbow Discs (Multi-Color)</span></label></div>
+        <div style="margin-top:5px"><label class="chk"><input type="checkbox" id="chkDiscTwoPiece"/><span data-i18n="chk_2pdisc">🔩 2-Piece Support-Free Discs (No Supports / 2-Color)</span></label></div>
+        <div id="discSnapTolWrap" style="margin-top:4px;display:none">
+          <label class="lbl"><span data-i18n="lbl_snaptol">Snap-Fit Clearance</span>: <span id="valDiscSnapTol">0.15 mm</span></label>
+          <input type="range" id="rngDiscSnapTol" min="0.05" max="0.35" step="0.05" value="0.15"/>
+        </div>
         <div class="row" style="margin-top:6px;align-items:center">
           <label class="lbl" style="margin:0;flex:1" data-i18n="lbl_copies">Batch Cover Copies</label>
           <select id="selCopies" style="width:92px;flex:none">
@@ -2913,18 +3255,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
         </div>
       </div>
 
-      <!-- 6. EXPORT DESTINATION (GRIDFINITY PATTERN) -->
-      <div class="card">
-        <div class="card-title" data-i18n="sec_expdir">📁 Export Destination</div>
-        <select id="exportModeSel">
-          <option value="download" data-i18n="opt_dl">Instant Download (Default)</option>
-          <option value="custom_dir" data-i18n="opt_cdir">Custom Folder Path</option>
-        </select>
-        <div id="customExportDirWrap" style="display:none;margin-top:6px;">
-          <input type="text" id="customExportDir" placeholder="C:\\Users\\You\\3DPrints\\Notebooks"/>
-          <div style="font-size:10px;opacity:.75;margin-top:3px;" data-i18n="hint_expdir">Saves directly to this folder (falls back to Instant Download on error).</div>
-        </div>
-      </div>
+
     </div>
 
     <!-- RIGHT WORKSPACE STAGE -->
@@ -2994,156 +3325,734 @@ const DISC_STYLES = """ + discs_json + r""";
 const BG_TEXTURES = """ + bgtex_json + r""";
 const SCATTER_TYPES = """ + scatter_json + r""";
 const ART_FRAMES = """ + frames_json + r""";
+const AI_PROMPT_PRESETS = """ + ai_presets_json + r""";
 
 const I18N = {
-  en: {
-    btn_fit: "🧪 Fit Test", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ Export .3MF",
-    sec_art: "🎨 Cover Art & Image Studio", tab_img: "📷 Image", tab_pat: "✨ Patterns", tab_sol: "🩷 Solid",
-    drop_img: "📤 Drop PNG / JPG here or click to upload", lbl_zoom: "Zoom", lbl_fill: "Margin Fill",
-    btn_trim: "✂ Auto-Trim Borders", btn_center: "⌖ Center", lbl_colors: "Filament Colors",
-    lbl_pal_edit: "Detected Palette (remap or hide):", lbl_pattern: "Pattern", lbl_bgtex: "Background Texture", lbl_texcol: "Tex Color", lbl_scatter: "Scatter Elements", lbl_sccol: "Color", btn_shuffle: "🎲 Shuffle", chk_spinesafe: "Spine Snap-Fit Safe Zone (easy snap)", lbl_orient: "Orientation", chk_rainbow: "🌈 Pastel Rainbow Discs (Multi-Color)", btn_del: "🗑️ Remove", btn_up_icon: "📎 Upload Icon (PNG/SVG)", btn_up_font: "🔤 Upload Font (.TTF/.OTF)", btn_add_el: "➕ Add", lbl_free_sec: "✨ Free Stickers & Custom Icons (Drag / Resize)", lbl_rot: "Rot", lbl_tx: "Pos X", v_edit: "✋ Drag / Resize", lbl_frame: "Artwork Frame / Medallion", lbl_fcol: "Frame", chk_fborder: "Raised Border", lbl_covbg: "Cover",
-    lbl_solid_col: "Cover Color", lbl_text_col: "Text Color", sec_size: "📐 Size & Binding System",
-    lbl_w: "Width (mm)", lbl_h: "Height (mm)", lbl_th: "Thick (mm)", lbl_binding: "Binding System",
-    lbl_discs: "Discs", lbl_pitch: "Pitch (mm)", lbl_tol: "Hole / Slot Tolerance",
-    sec_tech: "🖨️ 3D Print Technique", lbl_relief: "Relief / Step Height",
-    sec_text: "✍️ Title & Curved Text", lbl_font: "Font", lbl_halo: "Auto-Halo",
-    lbl_curve: "Curve", lbl_ty: "Pos Y", lbl_tsc: "Scale",
-    sec_kit: "🧩 Custom Discs & Kit Parts", lbl_ddia: "Disc Diameter", lbl_dstyle: "Disc Style",
-    lbl_dacc: "Dual-Sided Inlay Color", lbl_dicon: "Disc Custom Icon", chk_front: "Front Cover", chk_back: "Back Cover",
-    chk_discs: "3D Discs", chk_div: "Tabbed Divider", chk_bm: "Ruler Bookmark", chk_pen: "Snap-On Pen Loop",
-    sec_expdir: "📁 Export Destination", opt_dl: "Instant Download (Default)", opt_cdir: "Custom Folder Path",
-    hint_expdir: "Saves directly to this folder (falls back to Instant Download on error).",
-    vp_2d: "2D Cover Preview", vp_3d: "3D Interactive Preview", v_cover: "On Cover", v_crop: "Adjust Image",
-    v_front: "Front", v_asm: "📓 Assembled", v_plate: "🖨️ Plate", lbl_bedge: "Binding Edge", lbl_copies: "Batch Cover Copies", v_spin: "Spin",
-    toast_3mf: "✅ Printer-preserving .3MF exported!", toast_stl: "✅ Watertight .STL exported!",
-    toast_svg: "✅ Vector .SVG exported!", toast_fit: "✅ Fit Test .3MF exported!"
+  "en": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "Disc Color",
+    "btn_fit": "🧪 Fit Test",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ Export .3MF",
+    "sec_art": "🎨 Cover Art & Image Studio",
+    "tab_img": "📷 Image",
+    "tab_ai": "✨ AI",
+    "tab_pat": "✨ Patterns",
+    "tab_sol": "🩷 Solid",
+    "drop_img": "📤 Drop PNG / JPG here or click to upload",
+    "lbl_zoom": "Zoom",
+    "lbl_fill": "Margin Fill",
+    "btn_trim": "✂ Auto-Trim Borders",
+    "btn_center": "⌖ Center",
+    "lbl_colors": "Filament Colors",
+    "lbl_pal_edit": "Detected Palette (remap or hide):",
+    "lbl_pattern": "Pattern",
+    "lbl_bgtex": "Background Texture",
+    "lbl_texcol": "Tex Color",
+    "lbl_scatter": "Scatter Elements",
+    "lbl_sccol": "Color",
+    "btn_shuffle": "🎲 Shuffle",
+    "chk_spinesafe": "Spine Snap-Fit Safe Zone (easy snap)",
+    "lbl_orient": "Orientation",
+    "chk_rainbow": "🌈 Pastel Rainbow Discs (Multi-Color)",
+    "chk_2pdisc": "🔩 2-Piece Support-Free Discs (No Supports / 2-Color)",
+    "lbl_snaptol": "Snap Tolerance",
+    "btn_del": "🗑️ Remove",
+    "btn_up_icon": "📎 Upload Icon (PNG/SVG)",
+    "btn_up_font": "🔤 Upload Font (.TTF/.OTF)",
+    "btn_add_el": "➕ Add",
+    "lbl_free_sec": "✨ Free Stickers & Custom Icons (Drag / Resize)",
+    "lbl_rot": "Rot",
+    "lbl_tx": "Pos X",
+    "v_edit": "✋ Drag / Resize",
+    "lbl_frame": "Artwork Frame / Medallion",
+    "lbl_fcol": "Frame",
+    "chk_fborder": "Raised Border",
+    "lbl_covbg": "Cover",
+    "lbl_solid_col": "Cover Color",
+    "lbl_text_col": "Text Color",
+    "sec_size": "📐 Size & Binding System",
+    "lbl_w": "Width (mm)",
+    "lbl_h": "Height (mm)",
+    "lbl_th": "Thick (mm)",
+    "lbl_binding": "Binding System",
+    "lbl_bedge": "Binding Edge",
+    "lbl_discs": "Discs",
+    "lbl_pitch": "Pitch (mm)",
+    "lbl_cpitch": "Custom Pitch (mm)",
+    "lbl_elastic": "Elastic Closure Slots",
+    "lbl_elw": "Band",
+    "lbl_tol": "Hole / Slot Tolerance",
+    "sec_tech": "🖨️ 3D Print Technique",
+    "lbl_relief": "Relief / Step Height",
+    "lbl_thicken": "Thicken Thin Lines (<0.4mm fix)",
+    "sec_text": "✍️ Title & Curved Text",
+    "lbl_font": "Font",
+    "lbl_halo": "Auto-Halo",
+    "lbl_curve": "Curve",
+    "lbl_ty": "Pos Y",
+    "lbl_tsc": "Scale",
+    "sec_kit": "🧩 Custom Discs & Kit Parts",
+    "lbl_ddia": "Disc Diameter",
+    "lbl_dstyle": "Disc Style",
+    "lbl_dacc": "Dual-Sided Inlay Color",
+    "lbl_dicon": "Disc Custom Icon",
+    "lbl_copies": "Batch Cover Copies",
+    "chk_front": "Front Cover",
+    "chk_back": "Back Cover",
+    "chk_discs": "3D Discs",
+    "chk_div": "Tabbed Divider",
+    "chk_bm": "Ruler Bookmark",
+    "chk_pen": "Snap-On Pen Loop",
+    "ai_style": "3D-Print Prompt Preset",
+    "ai_palette": "AI Palette",
+    "ai_subject": "Subject / Theme",
+    "ai_edit_prompt": "📝 Edit Full Prompt (Pre-configured for 3D Print)",
+    "ai_reset": "↺ Reset Template",
+    "ai_gen": "✨ Generate Cover",
+    "ai_copy": "📋 Copy Prompt",
+    "sec_expdir": "📁 Export Destination",
+    "opt_dl": "Instant Download (Default)",
+    "opt_cdir": "Custom Folder Path",
+    "hint_expdir": "Saves directly to this folder (falls back to Instant Download on error).",
+    "vp_2d": "2D Cover Preview",
+    "vp_3d": "3D Interactive Preview",
+    "v_cover": "On Cover",
+    "v_crop": "Adjust Image",
+    "v_front": "Front",
+    "v_asm": "📓 Assembled",
+    "v_plate": "🖨️ Plate",
+    "v_spin": "Spin",
+    "ph_font_search": "🔍 Search system fonts...",
+    "toast_3mf": "✅ Printer-preserving .3MF exported!",
+    "toast_stl": "✅ Watertight .STL exported!",
+    "toast_svg": "✅ Vector .SVG exported!",
+    "toast_fit": "✅ Fit Test .3MF exported!"
   },
-  pt: {
-    btn_fit: "🧪 Teste Encaixe", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ Exportar .3MF",
-    sec_art: "🎨 Arte da Capa & Estúdio de Imagem", tab_img: "📷 Imagem", tab_pat: "✨ Estampas", tab_sol: "🩷 Lisa",
-    drop_img: "📤 Arraste PNG / JPG aqui ou clique para enviar", lbl_zoom: "Zoom", lbl_fill: "Cor de Fundo",
-    btn_trim: "✂ Remover Bordas", btn_center: "⌖ Centralizar", lbl_colors: "Cores de Filamento",
-    lbl_pal_edit: "Paleta Detectada (troque ou oculte cores):", lbl_pattern: "Estampa", lbl_bgtex: "Textura de Fundo", lbl_texcol: "Cor Text.", lbl_scatter: "Elementos Espalhados", lbl_sccol: "Cor", btn_shuffle: "🎲 Embaralhar", chk_spinesafe: "Zona Livre na Lombada (encaixe suave)", lbl_orient: "Orientação", chk_rainbow: "🌈 Discos Arco-Íris Pastel (Multicor)", btn_del: "🗑️ Excluir", btn_up_icon: "📎 Enviar Ícone (PNG/SVG)", btn_up_font: "🔤 Enviar Fonte (.TTF/.OTF)", btn_add_el: "➕ Adicionar", lbl_free_sec: "✨ Elementos & Ícones Livres (Mover / Redimensionar)", lbl_rot: "Giro", lbl_tx: "Pos X", v_edit: "✋ Mover / Redimensionar", lbl_frame: "Moldura / Medalhão da Arte", lbl_fcol: "Borda", chk_fborder: "Borda em Relevo", lbl_covbg: "Capa",
-    lbl_solid_col: "Cor da Capa", lbl_text_col: "Cor do Texto", sec_size: "📐 Tamanho & Encadernação",
-    lbl_w: "Largura (mm)", lbl_h: "Altura (mm)", lbl_th: "Espessura", lbl_binding: "Sistema de Encadernação",
-    lbl_discs: "Discos", lbl_pitch: "Passo (mm)", lbl_tol: "Folga dos Furos / Ranhuras",
-    sec_tech: "🖨️ Técnica de Impressão 3D", lbl_relief: "Altura do Relevo / Degrau",
-    sec_text: "✍️ Título & Texto Curvo", lbl_font: "Fonte", lbl_halo: "Halo Auto",
-    lbl_curve: "Curva", lbl_ty: "Pos Y", lbl_tsc: "Escala",
-    sec_kit: "🧩 Discos Personalizados & Kit", lbl_ddia: "Diâmetro do Disco", lbl_dstyle: "Estilo do Disco",
-    lbl_dacc: "Cor da Arte Dupla-Face", chk_front: "Capa Frente", chk_back: "Contracapa",
-    chk_discs: "Discos 3D", chk_div: "Divisória c/ Aba", chk_bm: "Marcador Régua", chk_pen: "Porta-Caneta",
-    sec_expdir: "📁 Pasta de Exportação", opt_dl: "Download Instantâneo (Padrão)", opt_cdir: "Pasta Personalizada",
-    hint_expdir: "Salva direto nesta pasta (volta para Download se indisponível).",
-    vp_2d: "Preview 2D da Capa", vp_3d: "Preview 3D Interativo", v_cover: "Na Capa", v_crop: "Ajustar Imagem",
-    v_front: "De frente", v_asm: "📓 Montado", v_plate: "🖨️ Na Mesa", lbl_bedge: "Posição dos Furos", lbl_copies: "Cópias em Lote", v_spin: "Girar",
-    toast_3mf: "✅ .3MF exportado (impressora preservada)!", toast_stl: "✅ .STL watertight exportado!",
-    toast_svg: "✅ .SVG vetorial exportado!", toast_fit: "✅ Teste de Encaixe exportado!"
+  "pt": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "Cor dos Discos",
+    "btn_fit": "🧪 Teste Encaixe",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ Exportar .3MF",
+    "sec_art": "🎨 Arte da Capa & Estúdio de Imagem",
+    "tab_img": "📷 Imagem",
+    "tab_ai": "✨ IA",
+    "tab_pat": "✨ Estampas",
+    "tab_sol": "🩷 Lisa",
+    "drop_img": "📤 Arraste PNG / JPG aqui ou clique para enviar",
+    "lbl_zoom": "Zoom",
+    "lbl_fill": "Cor de Fundo",
+    "btn_trim": "✂ Remover Bordas",
+    "btn_center": "⌖ Centralizar",
+    "lbl_colors": "Cores de Filamento",
+    "lbl_pal_edit": "Paleta Detectada (troque ou oculte cores):",
+    "lbl_pattern": "Estampa",
+    "lbl_bgtex": "Textura de Fundo",
+    "lbl_texcol": "Cor Text.",
+    "lbl_scatter": "Elementos Espalhados",
+    "lbl_sccol": "Cor",
+    "btn_shuffle": "🎲 Embaralhar",
+    "chk_spinesafe": "Zona Livre na Lombada (encaixe suave)",
+    "lbl_orient": "Orientação",
+    "chk_rainbow": "🌈 Discos Arco-Íris Pastel (Multicor)",
+    "chk_2pdisc": "🔩 Discos 2 Peças Sem Suporte (Encaixe / 2 Cores)",
+    "lbl_snaptol": "Folga do Encaixe",
+    "btn_del": "🗑️ Excluir",
+    "btn_up_icon": "📎 Enviar Ícone (PNG/SVG)",
+    "btn_up_font": "🔤 Enviar Fonte (.TTF/.OTF)",
+    "btn_add_el": "➕ Adicionar",
+    "lbl_free_sec": "✨ Elementos & Ícones Livres (Mover / Redimensionar)",
+    "lbl_rot": "Giro",
+    "lbl_tx": "Pos X",
+    "v_edit": "✋ Mover / Redimensionar",
+    "lbl_frame": "Moldura / Medalhão da Arte",
+    "lbl_fcol": "Borda",
+    "chk_fborder": "Borda em Relevo",
+    "lbl_covbg": "Capa",
+    "lbl_solid_col": "Cor da Capa",
+    "lbl_text_col": "Cor do Texto",
+    "sec_size": "📐 Tamanho & Encadernação",
+    "lbl_w": "Largura (mm)",
+    "lbl_h": "Altura (mm)",
+    "lbl_th": "Espessura",
+    "lbl_binding": "Sistema de Encadernação",
+    "lbl_bedge": "Posição dos Furos",
+    "lbl_discs": "Discos",
+    "lbl_pitch": "Passo (mm)",
+    "lbl_cpitch": "Passo Personalizado (mm)",
+    "lbl_elastic": "Fendas para Elástico",
+    "lbl_elw": "Elástico",
+    "lbl_tol": "Folga dos Furos / Ranhuras",
+    "sec_tech": "🖨️ Técnica de Impressão 3D",
+    "lbl_relief": "Altura do Relevo / Degrau",
+    "lbl_thicken": "Engrossar Linhas Finas (<0,4mm)",
+    "sec_text": "✍️ Título & Texto Curvo",
+    "lbl_font": "Fonte",
+    "lbl_halo": "Halo Auto",
+    "lbl_curve": "Curva",
+    "lbl_ty": "Pos Y",
+    "lbl_tsc": "Escala",
+    "sec_kit": "🧩 Discos Personalizados & Kit",
+    "lbl_ddia": "Diâmetro do Disco",
+    "lbl_dstyle": "Estilo do Disco",
+    "lbl_dacc": "Cor da Arte Dupla-Face",
+    "lbl_dicon": "Ícone no Disco",
+    "lbl_copies": "Cópias em Lote",
+    "chk_front": "Capa Frente",
+    "chk_back": "Contracapa",
+    "chk_discs": "Discos 3D",
+    "chk_div": "Divisória c/ Aba",
+    "chk_bm": "Marcador Régua",
+    "chk_pen": "Porta-Caneta",
+    "ai_style": "Estilo do Prompt 3D",
+    "ai_palette": "Paleta da IA",
+    "ai_subject": "Tema / Assunto",
+    "ai_edit_prompt": "📝 Editar Prompt Completo (Otimizado p/ 3D)",
+    "ai_reset": "↺ Restaurar Modelo",
+    "ai_gen": "✨ Gerar Capa",
+    "ai_copy": "📋 Copiar Prompt",
+    "sec_expdir": "📁 Pasta de Exportação",
+    "opt_dl": "Download Instantâneo (Padrão)",
+    "opt_cdir": "Pasta Personalizada",
+    "hint_expdir": "Salva direto nesta pasta (volta para Download se indisponível).",
+    "vp_2d": "Preview 2D da Capa",
+    "vp_3d": "Preview 3D Interativo",
+    "v_cover": "Na Capa",
+    "v_crop": "Ajustar Imagem",
+    "v_front": "De frente",
+    "v_asm": "📓 Montado",
+    "v_plate": "🖨️ Na Mesa",
+    "v_spin": "Girar",
+    "ph_font_search": "🔍 Buscar fonte do sistema...",
+    "toast_3mf": "✅ .3MF exportado (impressora preservada)!",
+    "toast_stl": "✅ .STL watertight exportado!",
+    "toast_svg": "✅ .SVG vetorial exportado!",
+    "toast_fit": "✅ Teste de Encaixe exportado!"
   },
-  es: {
-    btn_fit: "🧪 Prueba Ajuste", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ Exportar .3MF",
-    sec_art: "🎨 Arte de Tapa & Estudio de Imagen", tab_img: "📷 Imagen", tab_pat: "✨ Patrones", tab_sol: "🩷 Lisa",
-    drop_img: "📤 Arrastrá tu PNG / JPG acá o hacé clic", lbl_zoom: "Tamaño", lbl_fill: "Relleno",
-    btn_trim: "✂ Quitar Bordes", btn_center: "⌖ Centrar", lbl_colors: "Colores de Filamento",
-    lbl_pal_edit: "Paleta Detectada (cambiá u ocultá):", lbl_pattern: "Diseño", lbl_bgtex: "Textura de Fondo", lbl_texcol: "Color", lbl_scatter: "Elementos Decorativos", lbl_sccol: "Color", btn_shuffle: "🎲 Mezclar", chk_spinesafe: "Zona Libre en Lomo (encaje suave)", lbl_orient: "Orientación", chk_rainbow: "🌈 Discos Arcoíris Pastel (Multicolor)", btn_del: "🗑️ Eliminar", btn_up_icon: "📎 Subir Ícono (PNG/SVG)", btn_up_font: "🔤 Subir Fuente (.TTF/.OTF)", btn_add_el: "➕ Agregar Elemento", lbl_rot: "Giro", lbl_tx: "Pos X", v_edit: "✋ Mover / Escalar", lbl_frame: "Marco / Medallón de Arte", lbl_fcol: "Borde", chk_fborder: "Borde en Relieve", lbl_covbg: "Tapa",
-    lbl_solid_col: "Color de Tapa", lbl_text_col: "Color Texto", sec_size: "📐 Tamaño y Encuadernación",
-    lbl_w: "Ancho (mm)", lbl_h: "Alto (mm)", lbl_th: "Grosor", lbl_binding: "Encuadernación",
-    lbl_discs: "Discos", lbl_pitch: "Paso (mm)", lbl_tol: "Holgura de Ranuras",
-    sec_tech: "🖨️ Técnica de Impresión 3D", lbl_relief: "Altura de Relieve",
-    sec_text: "✍️ Título y Texto Curvo", lbl_font: "Fuente", lbl_halo: "Halo Auto",
-    lbl_curve: "Curva", lbl_ty: "Pos Y", lbl_tsc: "Escala",
-    sec_kit: "🧩 Discos Personalizados y Kit", lbl_ddia: "Diámetro Disco", lbl_dstyle: "Estilo Disco",
-    lbl_dacc: "Color Doble Cara", chk_front: "Tapa Delantera", chk_back: "Contratapa",
-    chk_discs: "Discos 3D", chk_div: "Separador", chk_bm: "Señalador", chk_pen: "Portalápiz",
-    sec_expdir: "📁 Carpeta de Exportación", opt_dl: "Descarga Instantánea", opt_cdir: "Carpeta Personalizada",
-    hint_expdir: "Guarda directo en esta carpeta.",
-    vp_2d: "Vista 2D de Tapa", vp_3d: "Vista 3D Interactiva", v_cover: "En Tapa", v_crop: "Ajustar Imagen",
-    v_front: "De frente", v_spin: "Girar",
-    toast_3mf: "✅ ¡.3MF exportado!", toast_stl: "✅ ¡.STL exportado!", toast_svg: "✅ ¡.SVG exportado!", toast_fit: "✅ ¡Prueba exportada!"
+  "es": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "Color de Discos",
+    "btn_fit": "🧪 Prueba Ajuste",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ Exportar .3MF",
+    "sec_art": "🎨 Arte de Tapa & Estudio de Imagen",
+    "tab_img": "📷 Imagen",
+    "tab_ai": "✨ IA",
+    "tab_pat": "✨ Patrones",
+    "tab_sol": "🩷 Lisa",
+    "drop_img": "📤 Arrastra tu PNG / JPG aquí o haz clic",
+    "lbl_zoom": "Tamaño",
+    "lbl_fill": "Relleno",
+    "btn_trim": "✂ Quitar Bordes",
+    "btn_center": "⌖ Centrar",
+    "lbl_colors": "Colores de Filamento",
+    "lbl_pal_edit": "Paleta Detectada (cambia u oculta):",
+    "lbl_pattern": "Diseño",
+    "lbl_bgtex": "Textura de Fondo",
+    "lbl_texcol": "Color",
+    "lbl_scatter": "Elementos Decorativos",
+    "lbl_sccol": "Color",
+    "btn_shuffle": "🎲 Mezclar",
+    "chk_spinesafe": "Zona Libre en Lomo (encaje suave)",
+    "lbl_orient": "Orientación",
+    "chk_rainbow": "🌈 Discos Arcoíris Pastel (Multicolor)",
+    "chk_2pdisc": "🔩 Discos 2 Piezas Sin Soportes (2 Colores)",
+    "lbl_snaptol": "Holgura Encaje",
+    "btn_del": "🗑️ Eliminar",
+    "btn_up_icon": "📎 Subir Ícono (PNG/SVG)",
+    "btn_up_font": "🔤 Subir Fuente (.TTF/.OTF)",
+    "btn_add_el": "➕ Agregar",
+    "lbl_free_sec": "✨ Stickers e Íconos Libres (Mover / Escalar)",
+    "lbl_rot": "Giro",
+    "lbl_tx": "Pos X",
+    "v_edit": "✋ Mover / Escalar",
+    "lbl_frame": "Marco / Medallón de Arte",
+    "lbl_fcol": "Borde",
+    "chk_fborder": "Borde en Relieve",
+    "lbl_covbg": "Tapa",
+    "lbl_solid_col": "Color de Tapa",
+    "lbl_text_col": "Color Texto",
+    "sec_size": "📐 Tamaño y Encuadernación",
+    "lbl_w": "Ancho (mm)",
+    "lbl_h": "Alto (mm)",
+    "lbl_th": "Grosor",
+    "lbl_binding": "Encuadernación",
+    "lbl_bedge": "Borde de Perforación",
+    "lbl_discs": "Discos",
+    "lbl_pitch": "Paso (mm)",
+    "lbl_cpitch": "Paso Personalizado (mm)",
+    "lbl_elastic": "Ranuras para Elástico",
+    "lbl_elw": "Elástico",
+    "lbl_tol": "Holgura de Ranuras",
+    "sec_tech": "🖨️ Técnica de Impresión 3D",
+    "lbl_relief": "Altura de Relieve",
+    "lbl_thicken": "Engrosar Líneas Finas (<0,4mm)",
+    "sec_text": "✍️ Título y Texto Curvo",
+    "lbl_font": "Fuente",
+    "lbl_halo": "Halo Auto",
+    "lbl_curve": "Curva",
+    "lbl_ty": "Pos Y",
+    "lbl_tsc": "Escala",
+    "sec_kit": "🧩 Discos Personalizados y Kit",
+    "lbl_ddia": "Diámetro Disco",
+    "lbl_dstyle": "Estilo Disco",
+    "lbl_dacc": "Color Doble Cara",
+    "lbl_dicon": "Ícono en Disco",
+    "lbl_copies": "Copias en Lote",
+    "chk_front": "Tapa Delantera",
+    "chk_back": "Contratapa",
+    "chk_discs": "Discos 3D",
+    "chk_div": "Separador",
+    "chk_bm": "Señalador",
+    "chk_pen": "Portalápiz",
+    "ai_style": "Estilo de Prompt 3D",
+    "ai_palette": "Paleta IA",
+    "ai_subject": "Tema / Motivo",
+    "ai_edit_prompt": "📝 Editar Prompt Completo (Listo p/ 3D)",
+    "ai_reset": "↺ Restablecer",
+    "ai_gen": "✨ Generar Tapa",
+    "ai_copy": "📋 Copiar Prompt",
+    "sec_expdir": "📁 Carpeta de Exportación",
+    "opt_dl": "Descarga Instantánea",
+    "opt_cdir": "Carpeta Personalizada",
+    "hint_expdir": "Guarda directo en esta carpeta.",
+    "vp_2d": "Vista 2D de Tapa",
+    "vp_3d": "Vista 3D Interactiva",
+    "v_cover": "En Tapa",
+    "v_crop": "Ajustar Imagen",
+    "v_front": "De frente",
+    "v_asm": "📓 Armado",
+    "v_plate": "🖨️ En Cama",
+    "v_spin": "Girar",
+    "ph_font_search": "🔍 Buscar fuente del sistema...",
+    "toast_3mf": "✅ ¡.3MF exportado!",
+    "toast_stl": "✅ ¡.STL exportado!",
+    "toast_svg": "✅ ¡.SVG exportado!",
+    "toast_fit": "✅ ¡Prueba exportada!"
   },
-  de: {
-    btn_fit: "🧪 Passtest", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ .3MF Export",
-    sec_art: "🎨 Cover-Design & Bild-Studio", tab_img: "📷 Bild", tab_pat: "✨ Muster", tab_sol: "🩷 Uni",
-    drop_img: "📤 PNG / JPG hier ablegen oder klicken", lbl_zoom: "Zoom", lbl_fill: "Randfarbe",
-    btn_trim: "✂ Ränder entfernen", btn_center: "⌖ Zentrieren", lbl_colors: "Filamentfarben",
-    lbl_pal_edit: "Erkannte Palette:", lbl_pattern: "Muster", lbl_solid_col: "Coverfarbe", lbl_text_col: "Textfarbe",
-    sec_size: "📐 Größe & Bindung", lbl_w: "Breite", lbl_h: "Höhe", lbl_th: "Dicke", lbl_binding: "Bindesystem",
-    lbl_discs: "Discs", lbl_pitch: "Abstand", lbl_tol: "Toleranz",
-    sec_tech: "🖨️ 3D-Drucktechnik", lbl_relief: "Reliefhöhe", sec_text: "✍️ Text & Bogentext",
-    lbl_font: "Schrift", lbl_halo: "Auto-Halo", lbl_curve: "Bogen", lbl_ty: "Pos Y", lbl_tsc: "Größe",
-    sec_kit: "🧩 Custom Discs & Kit", lbl_ddia: "Disc-Ø", lbl_dstyle: "Disc-Stil", lbl_dacc: "Zweifarbig-Akzent",
-    chk_front: "Vorderseite", chk_back: "Rückseite", chk_discs: "3D-Discs", chk_div: "Trennblatt",
-    chk_bm: "Lesezeichen", chk_pen: "Stifthalter", sec_expdir: "📁 Zielordner",
-    opt_dl: "Sofort-Download", opt_cdir: "Eigener Ordner", hint_expdir: "Speichert direkt in diesen Ordner.",
-    vp_2d: "2D-Vorschau", vp_3d: "3D-Vorschau", v_cover: "Auf Cover", v_crop: "Bild anpassen",
-    v_front: "Vorne", v_asm: "📓 Montiert", v_plate: "🖨️ Druckbett", lbl_bedge: "Bindekante", lbl_copies: "Cover-Kopien", v_spin: "Drehen",
-    toast_3mf: "✅ .3MF exportiert!", toast_stl: "✅ .STL exportiert!", toast_svg: "✅ .SVG exportiert!", toast_fit: "✅ Passtest exportiert!"
+  "de": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "Scheibenfarbe",
+    "btn_fit": "🧪 Passtest",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ .3MF Export",
+    "sec_art": "🎨 Cover-Design & Bild-Studio",
+    "tab_img": "📷 Bild",
+    "tab_ai": "✨ KI",
+    "tab_pat": "✨ Muster",
+    "tab_sol": "🩷 Uni",
+    "drop_img": "📤 PNG / JPG hier ablegen oder klicken",
+    "lbl_zoom": "Zoom",
+    "lbl_fill": "Randfarbe",
+    "btn_trim": "✂ Ränder entfernen",
+    "btn_center": "⌖ Zentrieren",
+    "lbl_colors": "Filamentfarben",
+    "lbl_pal_edit": "Erkannte Palette (ändern/ausblenden):",
+    "lbl_pattern": "Muster",
+    "lbl_bgtex": "Hintergrundtextur",
+    "lbl_texcol": "Texturfarbe",
+    "lbl_scatter": "Streuelemente",
+    "lbl_sccol": "Farbe",
+    "btn_shuffle": "🎲 Mischen",
+    "chk_spinesafe": "Rücken-Schutzzone (leichtes Einrasten)",
+    "lbl_orient": "Ausrichtung",
+    "chk_rainbow": "🌈 Pastell-Regenbogen-Discs (Mehrfarbig)",
+    "chk_2pdisc": "🔩 2-teilige Stützfreie Discs (2-farbig)",
+    "lbl_snaptol": "Steck-Toleranz",
+    "btn_del": "🗑️ Entfernen",
+    "btn_up_icon": "📎 Icon hochladen (PNG/SVG)",
+    "btn_up_font": "🔤 Schrift hochladen (.TTF/.OTF)",
+    "btn_add_el": "➕ Hinzufügen",
+    "lbl_free_sec": "✨ Freie Sticker & Icons (Ziehen / Skalieren)",
+    "lbl_rot": "Dreh.",
+    "lbl_tx": "Pos X",
+    "v_edit": "✋ Ziehen / Skalieren",
+    "lbl_frame": "Motivrahmen / Medaillon",
+    "lbl_fcol": "Rahmen",
+    "chk_fborder": "Erhöhter Rand",
+    "lbl_covbg": "Cover",
+    "lbl_solid_col": "Coverfarbe",
+    "lbl_text_col": "Textfarbe",
+    "sec_size": "📐 Größe & Bindung",
+    "lbl_w": "Breite (mm)",
+    "lbl_h": "Höhe (mm)",
+    "lbl_th": "Dicke (mm)",
+    "lbl_binding": "Bindesystem",
+    "lbl_bedge": "Bindekante",
+    "lbl_discs": "Discs",
+    "lbl_pitch": "Abstand (mm)",
+    "lbl_cpitch": "Eigener Abstand (mm)",
+    "lbl_elastic": "Gummiband-Schlitze",
+    "lbl_elw": "Band",
+    "lbl_tol": "Loch- / Schlitz-Toleranz",
+    "sec_tech": "🖨️ 3D-Drucktechnik",
+    "lbl_relief": "Reliefhöhe",
+    "lbl_thicken": "Dünne Linien verstärken (<0,4mm)",
+    "sec_text": "✍️ Titel & Bogentext",
+    "lbl_font": "Schrift",
+    "lbl_halo": "Auto-Halo",
+    "lbl_curve": "Bogen",
+    "lbl_ty": "Pos Y",
+    "lbl_tsc": "Größe",
+    "sec_kit": "🧩 Custom Discs & Kit",
+    "lbl_ddia": "Disc-Ø",
+    "lbl_dstyle": "Disc-Stil",
+    "lbl_dacc": "Zweifarbig-Akzent",
+    "lbl_dicon": "Disc-Icon",
+    "lbl_copies": "Cover-Kopien",
+    "chk_front": "Vorderseite",
+    "chk_back": "Rückseite",
+    "chk_discs": "3D-Discs",
+    "chk_div": "Trennblatt",
+    "chk_bm": "Lesezeichen",
+    "chk_pen": "Stifthalter",
+    "ai_style": "3D-Druck Prompt-Vorlage",
+    "ai_palette": "KI-Palette",
+    "ai_subject": "Motiv / Thema",
+    "ai_edit_prompt": "📝 Vollständigen Prompt bearbeiten",
+    "ai_reset": "↺ Zurücksetzen",
+    "ai_gen": "✨ Cover generieren",
+    "ai_copy": "📋 Prompt kopieren",
+    "sec_expdir": "📁 Zielordner",
+    "opt_dl": "Sofort-Download",
+    "opt_cdir": "Eigener Ordner",
+    "hint_expdir": "Speichert direkt in diesen Ordner.",
+    "vp_2d": "2D-Vorschau",
+    "vp_3d": "3D-Vorschau",
+    "v_cover": "Auf Cover",
+    "v_crop": "Bild anpassen",
+    "v_front": "Vorne",
+    "v_asm": "📓 Montiert",
+    "v_plate": "🖨️ Druckbett",
+    "v_spin": "Drehen",
+    "ph_font_search": "🔍 Systemschriften suchen...",
+    "toast_3mf": "✅ .3MF exportiert!",
+    "toast_stl": "✅ .STL exportiert!",
+    "toast_svg": "✅ .SVG exportiert!",
+    "toast_fit": "✅ Passtest exportiert!"
   },
-  fr: {
-    btn_fit: "🧪 Test", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ Export .3MF",
-    sec_art: "🎨 Couverture & Studio Image", tab_img: "📷 Image", tab_pat: "✨ Motifs", tab_sol: "🩷 Uni",
-    drop_img: "📤 Déposez PNG / JPG ici ou cliquez", lbl_zoom: "Zoom", lbl_fill: "Fond",
-    btn_trim: "✂ Rogner bords", btn_center: "⌖ Centrer", lbl_colors: "Couleurs Filament",
-    lbl_pal_edit: "Palette détectée :", lbl_pattern: "Motif", lbl_solid_col: "Couleur", lbl_text_col: "Texte",
-    sec_size: "📐 Taille & Reliure", lbl_w: "Largeur", lbl_h: "Hauteur", lbl_th: "Épaisseur", lbl_binding: "Reliure",
-    lbl_discs: "Disques", lbl_pitch: "Pas", lbl_tol: "Tolérance",
-    sec_tech: "🖨️ Technique 3D", lbl_relief: "Relief", sec_text: "✍️ Titre & Texte Courbé",
-    lbl_font: "Police", lbl_halo: "Halo Auto", lbl_curve: "Courbe", lbl_ty: "Pos Y", lbl_tsc: "Échelle",
-    sec_kit: "🧩 Disques & Accessoires", lbl_ddia: "Diamètre", lbl_dstyle: "Style Disque", lbl_dacc: "Couleur Double-Face",
-    chk_front: "Couverture", chk_back: "Dos", chk_discs: "Disques 3D", chk_div: "Intercalaire",
-    chk_bm: "Marque-page", chk_pen: "Porte-stylo", sec_expdir: "📁 Dossier d'export",
-    opt_dl: "Téléchargement direct", opt_cdir: "Dossier personnalisé", hint_expdir: "Enregistre directement dans ce dossier.",
-    vp_2d: "Aperçu 2D", vp_3d: "Aperçu 3D", v_cover: "Couverture", v_crop: "Ajuster Image",
-    v_front: "Face", v_asm: "📓 Assemblé", v_plate: "🖨️ Plateau", lbl_bedge: "Bord de Reliure", lbl_copies: "Copies en Lot", v_spin: "Tourner",
-    toast_3mf: "✅ .3MF exporté !", toast_stl: "✅ .STL exporté !", toast_svg: "✅ .SVG exporté !", toast_fit: "✅ Test exporté !"
+  "fr": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "Couleur des Disques",
+    "btn_fit": "🧪 Test",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ Export .3MF",
+    "sec_art": "🎨 Couverture & Studio Image",
+    "tab_img": "📷 Image",
+    "tab_ai": "✨ IA",
+    "tab_pat": "✨ Motifs",
+    "tab_sol": "🩷 Uni",
+    "drop_img": "📤 Déposez PNG / JPG ici ou cliquez",
+    "lbl_zoom": "Zoom",
+    "lbl_fill": "Fond",
+    "btn_trim": "✂ Rogner bords",
+    "btn_center": "⌖ Centrer",
+    "lbl_colors": "Couleurs Filament",
+    "lbl_pal_edit": "Palette détectée (modifier/masquer) :",
+    "lbl_pattern": "Motif",
+    "lbl_bgtex": "Texture de fond",
+    "lbl_texcol": "Couleur",
+    "lbl_scatter": "Éléments dispersés",
+    "lbl_sccol": "Couleur",
+    "btn_shuffle": "🎲 Mélanger",
+    "chk_spinesafe": "Zone libre reliure (clipsage facile)",
+    "lbl_orient": "Orientation",
+    "chk_rainbow": "🌈 Disques Arc-en-Ciel Pastel",
+    "chk_2pdisc": "🔩 Disques 2 Pièces Sans Support (2 Couleurs)",
+    "lbl_snaptol": "Tolérance Clips",
+    "btn_del": "🗑️ Supprimer",
+    "btn_up_icon": "📎 Importer Icône (PNG/SVG)",
+    "btn_up_font": "🔤 Importer Police (.TTF/.OTF)",
+    "btn_add_el": "➕ Ajouter",
+    "lbl_free_sec": "✨ Stickers & Icônes Libres (Déplacer / Taille)",
+    "lbl_rot": "Rot.",
+    "lbl_tx": "Pos X",
+    "v_edit": "✋ Déplacer / Taille",
+    "lbl_frame": "Cadre / Médaillon",
+    "lbl_fcol": "Cadre",
+    "chk_fborder": "Bordure en relief",
+    "lbl_covbg": "Couv.",
+    "lbl_solid_col": "Couleur",
+    "lbl_text_col": "Texte",
+    "sec_size": "📐 Taille & Reliure",
+    "lbl_w": "Largeur (mm)",
+    "lbl_h": "Hauteur (mm)",
+    "lbl_th": "Épaisseur",
+    "lbl_binding": "Reliure",
+    "lbl_bedge": "Bord de Reliure",
+    "lbl_discs": "Disques",
+    "lbl_pitch": "Pas (mm)",
+    "lbl_cpitch": "Pas Personnalisé (mm)",
+    "lbl_elastic": "Fentes pour Élastique",
+    "lbl_elw": "Élastique",
+    "lbl_tol": "Tolérance des Trous",
+    "sec_tech": "🖨️ Technique 3D",
+    "lbl_relief": "Hauteur Relief",
+    "lbl_thicken": "Épaissir Traits Fins (<0,4mm)",
+    "sec_text": "✍️ Titre & Texte Courbé",
+    "lbl_font": "Police",
+    "lbl_halo": "Halo Auto",
+    "lbl_curve": "Courbe",
+    "lbl_ty": "Pos Y",
+    "lbl_tsc": "Échelle",
+    "sec_kit": "🧩 Disques & Accessoires",
+    "lbl_ddia": "Diamètre",
+    "lbl_dstyle": "Style Disque",
+    "lbl_dacc": "Couleur Double-Face",
+    "lbl_dicon": "Icône Disque",
+    "lbl_copies": "Copies en Lot",
+    "chk_front": "Couverture",
+    "chk_back": "Dos",
+    "chk_discs": "Disques 3D",
+    "chk_div": "Intercalaire",
+    "chk_bm": "Marque-page",
+    "chk_pen": "Porte-stylo",
+    "ai_style": "Modèle de Prompt 3D",
+    "ai_palette": "Palette IA",
+    "ai_subject": "Sujet / Thème",
+    "ai_edit_prompt": "📝 Modifier le Prompt Complet (3D)",
+    "ai_reset": "↺ Réinitialiser",
+    "ai_gen": "✨ Générer Couverture",
+    "ai_copy": "📋 Copier Prompt",
+    "sec_expdir": "📁 Dossier d'export",
+    "opt_dl": "Téléchargement direct",
+    "opt_cdir": "Dossier personnalisé",
+    "hint_expdir": "Enregistre directement dans ce dossier.",
+    "vp_2d": "Aperçu 2D",
+    "vp_3d": "Aperçu 3D",
+    "v_cover": "Couverture",
+    "v_crop": "Ajuster Image",
+    "v_front": "Face",
+    "v_asm": "📓 Assemblé",
+    "v_plate": "🖨️ Plateau",
+    "v_spin": "Tourner",
+    "ph_font_search": "🔍 Rechercher une police...",
+    "toast_3mf": "✅ .3MF exporté !",
+    "toast_stl": "✅ .STL exporté !",
+    "toast_svg": "✅ .SVG exporté !",
+    "toast_fit": "✅ Test exporté !"
   },
-  zh: {
-    btn_fit: "🧪 公差测试", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ 导出 .3MF",
-    sec_art: "🎨 封面艺术与图像工作室", tab_img: "📷 上传图片", tab_pat: "✨ 内置图案", tab_sol: "🩷 纯色",
-    drop_img: "📤 拖拽或点击上传 PNG / JPG 图片", lbl_zoom: "缩放", lbl_fill: "边距填充",
-    btn_trim: "✂ 自动去白边", btn_center: "⌖ 居中", lbl_colors: "耗材颜色数",
-    lbl_pal_edit: "检测到的调色板：", lbl_pattern: "图案", lbl_solid_col: "封面颜色", lbl_text_col: "文字颜色",
-    sec_size: "📐 尺寸与装订方式", lbl_w: "宽度", lbl_h: "高度", lbl_th: "厚度", lbl_binding: "装订系统",
-    lbl_discs: "圆环数", lbl_pitch: "孔距", lbl_tol: "孔位公差",
-    sec_tech: "🖨️ 3D打印工艺", lbl_relief: "浮雕高度", sec_text: "✍️ 标题与弧形文字",
-    lbl_font: "字体", lbl_halo: "自动描边", lbl_curve: "弯曲度", lbl_ty: "垂直位置", lbl_tsc: "大小",
-    sec_kit: "🧩 定制圆环与配件", lbl_ddia: "圆环直径", lbl_dstyle: "圆环款式", lbl_dacc: "双面嵌色",
-    chk_front: "前封面", chk_back: "封底", chk_discs: "3D圆环", chk_div: "分隔页",
-    chk_bm: "书签尺", chk_pen: "笔夹", sec_expdir: "📁 导出目录",
-    opt_dl: "即时下载（默认）", opt_cdir: "自定义文件夹", hint_expdir: "直接保存到此文件夹。",
-    vp_2d: "2D 封面预览", vp_3d: "3D 交互预览", v_cover: "封面效果", v_crop: "调整图片",
-    v_front: "正面", v_asm: "📓 完成イメージ", v_plate: "🖨️ プレート", lbl_bedge: "綴じ位置", lbl_copies: "カバー複製数", v_asm: "📓 成品装订", v_plate: "🖨️ 打印板", lbl_bedge: "装订边位置", lbl_copies: "批量封面份数", v_spin: "旋转",
-    toast_3mf: "✅ .3MF 已导出！", toast_stl: "✅ .STL 已导出！", toast_svg: "✅ .SVG 已导出！", toast_fit: "✅ 测试件已导出！"
+  "zh": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "活页环颜色",
+    "btn_fit": "🧪 公差测试",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ 导出 .3MF",
+    "sec_art": "🎨 封面艺术与图像工作室",
+    "tab_img": "📷 上传图片",
+    "tab_ai": "✨ AI",
+    "tab_pat": "✨ 内置图案",
+    "tab_sol": "🩷 纯色",
+    "drop_img": "📤 拖拽或点击上传 PNG / JPG 图片",
+    "lbl_zoom": "缩放",
+    "lbl_fill": "边距填充",
+    "btn_trim": "✂ 自动去白边",
+    "btn_center": "⌖ 居中",
+    "lbl_colors": "耗材颜色数",
+    "lbl_pal_edit": "检测到的调色板（换色或隐藏）：",
+    "lbl_pattern": "图案",
+    "lbl_bgtex": "背景纹理",
+    "lbl_texcol": "纹理色",
+    "lbl_scatter": "散落装饰元素",
+    "lbl_sccol": "颜色",
+    "btn_shuffle": "🎲 随机重排",
+    "chk_spinesafe": "装订区安全留白（轻松扣合）",
+    "lbl_orient": "文字方向",
+    "chk_rainbow": "🌈 马卡龙彩虹圆环（多色）",
+    "chk_2pdisc": "🔩 两片式免支撑圆环（无支撑/双色）",
+    "lbl_snaptol": "卡扣公差",
+    "btn_del": "🗑️ 移除",
+    "btn_up_icon": "📎 上传图标 (PNG/SVG)",
+    "btn_up_font": "🔤 上传字体 (.TTF/.OTF)",
+    "btn_add_el": "➕ 添加",
+    "lbl_free_sec": "✨ 自由贴纸与自定义图标（拖拽/缩放）",
+    "lbl_rot": "旋转",
+    "lbl_tx": "水平 X",
+    "v_edit": "✋ 拖拽 / 缩放",
+    "lbl_frame": "画面边框 / 徽章",
+    "lbl_fcol": "边框色",
+    "chk_fborder": "凸起边框",
+    "lbl_covbg": "封面色",
+    "lbl_solid_col": "封面颜色",
+    "lbl_text_col": "文字颜色",
+    "sec_size": "📐 尺寸与装订方式",
+    "lbl_w": "宽度 (mm)",
+    "lbl_h": "高度 (mm)",
+    "lbl_th": "厚度",
+    "lbl_binding": "装订系统",
+    "lbl_bedge": "装订边位置",
+    "lbl_discs": "圆环数",
+    "lbl_pitch": "孔距 (mm)",
+    "lbl_cpitch": "自定义孔距 (mm)",
+    "lbl_elastic": "松紧带槽口",
+    "lbl_elw": "带宽",
+    "lbl_tol": "孔位公差",
+    "sec_tech": "🖨️ 3D打印工艺",
+    "lbl_relief": "浮雕高度",
+    "lbl_thicken": "加粗细线（修复<0.4mm）",
+    "sec_text": "✍️ 标题与弧形文字",
+    "lbl_font": "字体",
+    "lbl_halo": "自动描边",
+    "lbl_curve": "弯曲度",
+    "lbl_ty": "垂直 Y",
+    "lbl_tsc": "缩放",
+    "sec_kit": "🧩 定制圆环与配件",
+    "lbl_ddia": "圆环直径",
+    "lbl_dstyle": "圆环款式",
+    "lbl_dacc": "双面嵌色",
+    "lbl_dicon": "圆环图标",
+    "lbl_copies": "批量封面份数",
+    "chk_front": "前封面",
+    "chk_back": "封底",
+    "chk_discs": "3D圆环",
+    "chk_div": "分隔页",
+    "chk_bm": "书签尺",
+    "chk_pen": "笔夹",
+    "ai_style": "3D打印提示词模板",
+    "ai_palette": "AI 配色",
+    "ai_subject": "主题 / 内容",
+    "ai_edit_prompt": "📝 编辑完整提示词（已针对3D优化）",
+    "ai_reset": "↺ 重置模板",
+    "ai_gen": "✨ 生成封面",
+    "ai_copy": "📋 复制提示词",
+    "sec_expdir": "📁 导出目录",
+    "opt_dl": "即时下载（默认）",
+    "opt_cdir": "自定义文件夹",
+    "hint_expdir": "直接保存到此文件夹。",
+    "vp_2d": "2D 封面预览",
+    "vp_3d": "3D 交互预览",
+    "v_cover": "封面效果",
+    "v_crop": "调整图片",
+    "v_front": "正面",
+    "v_asm": "📓 成品装订",
+    "v_plate": "🖨️ 打印板",
+    "v_spin": "旋转",
+    "ph_font_search": "🔍 搜索系统字体...",
+    "toast_3mf": "✅ .3MF 已导出！",
+    "toast_stl": "✅ .STL 已导出！",
+    "toast_svg": "✅ .SVG 已导出！",
+    "toast_fit": "✅ 测试件已导出！"
   },
-  ja: {
-    btn_fit: "🧪 嵌合テスト", btn_svg: "⬇ .SVG", btn_stl: "⬇ .STL", btn_3mf: "✨ .3MF 出力",
-    sec_art: "🎨 カバーデザイン＆画像スタジオ", tab_img: "📷 画像", tab_pat: "✨ パターン", tab_sol: "🩷 無地",
-    drop_img: "📤 PNG / JPG をドロップまたは選択", lbl_zoom: "ズーム", lbl_fill: "余白色",
-    btn_trim: "✂ 余白自動カット", btn_center: "⌖ 中央揃え", lbl_colors: "フィラメント色数",
-    lbl_pal_edit: "検出パレット：", lbl_pattern: "模様", lbl_solid_col: "カバー色", lbl_text_col: "文字色",
-    sec_size: "📐 サイズと綴じ方", lbl_w: "幅", lbl_h: "高さ", lbl_th: "厚み", lbl_binding: "綴じ方式",
-    lbl_discs: "ディスク数", lbl_pitch: "ピッチ", lbl_tol: "穴公差",
-    sec_tech: "🖨️ 3Dプリント技法", lbl_relief: "レリーフ高さ", sec_text: "✍️ タイトル＆曲線テキスト",
-    lbl_font: "フォント", lbl_halo: "自動フチ", lbl_curve: "カーブ", lbl_ty: "縦位置", lbl_tsc: "サイズ",
-    sec_kit: "🧩 カスタムディスク＆付属品", lbl_ddia: "ディスク径", lbl_dstyle: "ディスク柄", lbl_dacc: "両面インレイ色", lbl_dicon: "ディスク用カスタムアイコン",
-    chk_front: "表紙", chk_back: "裏表紙", chk_discs: "3Dディスク", chk_div: "インデックス",
-    chk_bm: "定規しおり", chk_pen: "ペンホルダー", sec_expdir: "📁 出力先フォルダ",
-    opt_dl: "即時ダウンロード", opt_cdir: "カスタムフォルダ", hint_expdir: "指定フォルダに直接保存します。",
-    vp_2d: "2D プレビュー", vp_3d: "3D プレビュー", v_cover: "カバー表示", v_crop: "画像調整",
-    v_front: "正面", v_spin: "回転",
-    toast_3mf: "✅ .3MF を出力しました！", toast_stl: "✅ .STL を出力しました！", toast_svg: "✅ .SVG を出力しました！", toast_fit: "✅ テストを出力しました！"
+  "ja": {
+    "btn_save_img": "💾 PNG",
+    "lbl_dcol": "ディスクの色",
+    "btn_fit": "🧪 嵌合テスト",
+    "btn_svg": "⬇ .SVG",
+    "btn_stl": "⬇ .STL",
+    "btn_3mf": "✨ .3MF 出力",
+    "sec_art": "🎨 カバーデザイン＆画像スタジオ",
+    "tab_img": "📷 画像",
+    "tab_ai": "✨ AI",
+    "tab_pat": "✨ パターン",
+    "tab_sol": "🩷 無地",
+    "drop_img": "📤 PNG / JPG をドロップまたは選択",
+    "lbl_zoom": "ズーム",
+    "lbl_fill": "余白色",
+    "btn_trim": "✂ 余白自動カット",
+    "btn_center": "⌖ 中央揃え",
+    "lbl_colors": "フィラメント色数",
+    "lbl_pal_edit": "検出パレット（色変更・非表示）：",
+    "lbl_pattern": "模様",
+    "lbl_bgtex": "背景テクスチャ",
+    "lbl_texcol": "模様色",
+    "lbl_scatter": "散りばめ装飾",
+    "lbl_sccol": "色",
+    "btn_shuffle": "🎲 シャッフル",
+    "chk_spinesafe": "背表紙セーフゾーン（スムーズ装着）",
+    "lbl_orient": "文字の向き",
+    "chk_rainbow": "🌈 パステル虹色ディスク（多色）",
+    "chk_2pdisc": "🔩 2分割サポート不要ディスク（2色可）",
+    "lbl_snaptol": "嵌合公差",
+    "btn_del": "🗑️ 削除",
+    "btn_up_icon": "📎 アイコン読込 (PNG/SVG)",
+    "btn_up_font": "🔤 フォント読込 (.TTF/.OTF)",
+    "btn_add_el": "➕ 追加",
+    "lbl_free_sec": "✨ 自由ステッカー＆アイコン（移動・拡大）",
+    "lbl_rot": "回転",
+    "lbl_tx": "位置 X",
+    "v_edit": "✋ 移動 / サイズ",
+    "lbl_frame": "フレーム / メダリオン",
+    "lbl_fcol": "枠色",
+    "chk_fborder": "立体フレーム",
+    "lbl_covbg": "表紙色",
+    "lbl_solid_col": "カバー色",
+    "lbl_text_col": "文字色",
+    "sec_size": "📐 サイズと綴じ方",
+    "lbl_w": "幅 (mm)",
+    "lbl_h": "高さ (mm)",
+    "lbl_th": "厚み",
+    "lbl_binding": "綴じ方式",
+    "lbl_bedge": "綴じ位置",
+    "lbl_discs": "ディスク数",
+    "lbl_pitch": "ピッチ (mm)",
+    "lbl_cpitch": "カスタムピッチ (mm)",
+    "lbl_elastic": "ゴムバンド用スリット",
+    "lbl_elw": "バンド幅",
+    "lbl_tol": "穴・スロット公差",
+    "sec_tech": "🖨️ 3Dプリント技法",
+    "lbl_relief": "レリーフ高さ",
+    "lbl_thicken": "細線を太くする（<0.4mm対策）",
+    "sec_text": "✍️ タイトル＆曲線テキスト",
+    "lbl_font": "フォント",
+    "lbl_halo": "自動フチ",
+    "lbl_curve": "カーブ",
+    "lbl_ty": "位置 Y",
+    "lbl_tsc": "サイズ",
+    "sec_kit": "🧩 カスタムディスク＆付属品",
+    "lbl_ddia": "ディスク径",
+    "lbl_dstyle": "ディスク柄",
+    "lbl_dacc": "両面インレイ色",
+    "lbl_dicon": "ディスクアイコン",
+    "lbl_copies": "カバー複製数",
+    "chk_front": "表紙",
+    "chk_back": "裏表紙",
+    "chk_discs": "3Dディスク",
+    "chk_div": "インデックス",
+    "chk_bm": "定規しおり",
+    "chk_pen": "ペンホルダー",
+    "ai_style": "3D印刷用プロンプト",
+    "ai_palette": "AI配色",
+    "ai_subject": "テーマ / モチーフ",
+    "ai_edit_prompt": "📝 プロンプト全文を編集（3D最適化済）",
+    "ai_reset": "↺ リセット",
+    "ai_gen": "✨ カバーを生成",
+    "ai_copy": "📋 プロンプトをコピー",
+    "sec_expdir": "📁 出力先フォルダ",
+    "opt_dl": "即時ダウンロード",
+    "opt_cdir": "カスタムフォルダ",
+    "hint_expdir": "指定フォルダに直接保存します。",
+    "vp_2d": "2D プレビュー",
+    "vp_3d": "3D プレビュー",
+    "v_cover": "カバー表示",
+    "v_crop": "画像調整",
+    "v_front": "正面",
+    "v_asm": "📓 完成イメージ",
+    "v_plate": "🖨️ プレート",
+    "v_spin": "回転",
+    "ph_font_search": "🔍 システムフォントを検索...",
+    "toast_3mf": "✅ .3MF を出力しました！",
+    "toast_stl": "✅ .STL を出力しました！",
+    "toast_svg": "✅ .SVG を出力しました！",
+    "toast_fit": "✅ テストを出力しました！"
   }
 };
 
 let state = {
   lang: "en", preset: "ci_medio", cover_w: 190, cover_h: 255, binding_type: "discs", binding_edge: "left", cover_copies: 1,
-  num_discs: 9, pitch: 25.4, corner_r: 8.0, cover_thickness: 1.8, slot_tolerance: 0.0,
+  num_discs: 9, pitch: 25.4, custom_pitch: 12.7, elastic_slots: "none", elastic_width_mm: 9.0, corner_r: 8.0, cover_thickness: 1.8, slot_tolerance: 0.0, line_thicken_mm: 0.0,
   cover_style: "facedown", relief_mm: 0.6, spine_safe_zone: true, art_mode: "pattern", pattern_id: "celestial", bg_texture: "none", bg_tex_hex: "#ffffff", scatter_type: "none", scatter_density: "medium", scatter_seed: 42, scatter_hex: "#ffffff", text_orient: "horizontal", disc_rainbow: false,
   cover_text: "PLANNER\n2027", font_style: "playful", text_halo: true,
   text_curve: 0, text_x_pct: 52, text_y_pct: 50, text_scale: 1.0, text_rot: 0, free_elements: [],
   base_hex: "#1e1b4b", c1_hex: "#a78bfa", c2_hex: "#fbbf24", c3_hex: "#f8fafc",
   text_hex: "#fef08a", disc_hex: "#7c3aed", disc_accent_hex: "#fbbf24",
-  disc_dia: 28, disc_style: "dual_celestial", disc_icon_id: "__alternate__",
+  disc_dia: 28, disc_style: "dual_celestial", disc_icon_id: "__alternate__", disc_two_piece: false, disc_snap_tol: 0.15,
   inc_front: true, inc_back: false, inc_discs: true, inc_divider: false, inc_bookmark: false, inc_pen_loop: false,
   img_colors: 5, img_rgb_b64: "", img_w: 0, img_h: 0, custom_font_b64: "", custom_font_name: "", custom_icon_mask_b64: "", custom_icon_w: 0, custom_icon_h: 0, custom_icon_name: "", custom_icons: [],
   art_frame: "full", art_frame_border: true, art_frame_hex: "#ffffff", palette_overrides: {}, palette_heights: {}, palette_hidden: [], base_color_idx: -1,
@@ -3152,6 +4061,7 @@ let state = {
 
 // Interactive image cropper state (100% instant in browser canvas!)
 let uploadedImg = null;
+let activeArtTab = "pattern"; // "image" | "ai" | "pattern" | "solid"
 let imgZoom = 1.0, imgPanX = 0, imgPanY = 0, imgFill = "#ffffff";
 let cropViewMode = "cover"; // "cover" | "crop"
 let undoStack = [], redoStack = [];
@@ -3191,9 +4101,20 @@ function pushUndo() {
   redoStack = [];
 }
 
+let previewInFlight = false, previewQueued = false, previewGuardTimer = null;
+function _firePreviewNow() {
+  previewInFlight = true;
+  previewQueued = false;
+  clearTimeout(previewGuardTimer);
+  previewGuardTimer = setTimeout(() => { previewInFlight = false; }, 18000);
+  sendHost({ action: "preview", params: state });
+}
 function requestPreview() {
   clearTimeout(timer);
-  timer = setTimeout(() => sendHost({ action: "preview", params: state }), 140);
+  timer = setTimeout(() => {
+    if (previewInFlight) { previewQueued = true; return; }
+    _firePreviewNow();
+  }, 240);
 }
 
 function drawCropCanvas(andBake) {
@@ -3234,13 +4155,15 @@ function drawCropCanvas(andBake) {
   ctx.restore();
 
   if (andBake) {
-    const maxDim = 144;
+    const maxDim = 340;
     const sc = Math.min(1, maxDim / Math.max(cw, ch));
-    const tw = Math.max(24, Math.round(cw * sc));
-    const th = Math.max(24, Math.round(ch * sc));
+    const tw = Math.max(48, Math.round(cw * sc));
+    const th = Math.max(48, Math.round(ch * sc));
     const off = document.createElement("canvas");
     off.width = tw; off.height = th;
     const octx = off.getContext("2d");
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = "high";
     octx.fillStyle = imgFill;
     octx.fillRect(0, 0, tw, th);
     octx.drawImage(uploadedImg, dx * sc, dy * sc, dw * sc, dh * sc);
@@ -3250,7 +4173,10 @@ function drawCropCanvas(andBake) {
       rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2];
     }
     let bin = "";
-    for (let i = 0; i < rgb.length; i++) bin += String.fromCharCode(rgb[i]);
+    const chunkSz = 16384;
+    for (let i = 0; i < rgb.length; i += chunkSz) {
+      bin += String.fromCharCode.apply(null, rgb.subarray(i, Math.min(i + chunkSz, rgb.length)));
+    }
     state.img_rgb_b64 = btoa(bin);
     state.img_w = tw; state.img_h = th;
     requestPreview();
@@ -3345,10 +4271,15 @@ function renderLayerSwaps(swaps) {
 }
 
 function syncUIToState() {
-  document.querySelectorAll("#artSeg button").forEach(b => b.classList.toggle("active", b.dataset.mode === state.art_mode));
-  document.getElementById("paneImage").style.display = state.art_mode === "image" ? "block" : "none";
-  document.getElementById("panePattern").style.display = state.art_mode === "pattern" ? "block" : "none";
-  document.getElementById("paneSolid").style.display = state.art_mode === "solid" ? "block" : "none";
+  const uiTab = (state.art_mode === "image") ? (activeArtTab === "ai" ? "ai" : "image") : (activeArtTab === "ai" ? "ai" : state.art_mode);
+  document.querySelectorAll("#artSeg button").forEach(b => b.classList.toggle("active", b.dataset.mode === uiTab));
+  document.getElementById("paneImage").style.display = uiTab === "image" ? "block" : "none";
+  const pAi = document.getElementById("paneAI");
+  if (pAi) pAi.style.display = uiTab === "ai" ? "block" : "none";
+  document.getElementById("panePattern").style.display = uiTab === "pattern" ? "block" : "none";
+  document.getElementById("paneSolid").style.display = uiTab === "solid" ? "block" : "none";
+  const ic = document.getElementById("imgControls");
+  if (ic) ic.style.display = ((uiTab === "image" || uiTab === "ai") && uploadedImg) ? "block" : "none";
   document.getElementById("btn2dCrop").style.display = (state.art_mode === "image" && uploadedImg) ? "inline-block" : "none";
 
   document.getElementById("selPreset").value = state.preset;
@@ -3361,13 +4292,29 @@ function syncUIToState() {
   const scp = document.getElementById("selCopies");
   if (scp) scp.value = String(state.cover_copies || 1);
   document.getElementById("discParamsRow").style.display = state.binding_type === "discs" ? "flex" : "none";
+  const cpr = document.getElementById("customPitchRow");
+  if (cpr) cpr.style.display = state.binding_type === "custom_holes" ? "flex" : "none";
+  const icp = document.getElementById("inpCustomPitch");
+  if (icp) icp.value = state.custom_pitch || 12.7;
+  const ses = document.getElementById("selElasticSlots");
+  if (ses) ses.value = state.elastic_slots || "none";
+  const eww = document.getElementById("elasticWidthWrap");
+  if (eww) eww.style.display = (state.elastic_slots && state.elastic_slots !== "none") ? "block" : "none";
+  const rew = document.getElementById("rngElasticW");
+  if (rew) rew.value = state.elastic_width_mm || 9;
+  const vew = document.getElementById("valElasticW");
+  if (vew) vew.textContent = Math.round(state.elastic_width_mm || 9) + " mm";
   document.getElementById("inpDiscs").value = state.num_discs;
   document.getElementById("selPitch").value = String(state.pitch);
   document.getElementById("rngTol").value = state.slot_tolerance;
   document.getElementById("valTol").textContent = (state.slot_tolerance >= 0 ? "+" : "") + Number(state.slot_tolerance).toFixed(2) + " mm";
 
   document.getElementById("selCoverStyle").value = state.cover_style;
-  document.getElementById("reliefWrap").style.display = state.cover_style === "facedown" ? "none" : "block";
+  document.getElementById("reliefWrap").style.display = (state.cover_style === "facedown" || state.cover_style === "cutout") ? "none" : "block";
+  const rth = document.getElementById("rngThicken");
+  if (rth) rth.value = state.line_thicken_mm || 0;
+  const vth = document.getElementById("valThicken");
+  if (vth) vth.textContent = "+" + Number(state.line_thicken_mm || 0).toFixed(2) + " mm";
   document.getElementById("rngRelief").value = state.relief_mm;
   document.getElementById("valRelief").textContent = Number(state.relief_mm).toFixed(2) + " mm";
   document.getElementById("chkSpineSafe").checked = !!state.spine_safe_zone;
@@ -3385,6 +4332,14 @@ function syncUIToState() {
   document.getElementById("scatterOptsRow").style.display = state.scatter_type !== "none" ? "flex" : "none";
   document.getElementById("selTextOrient").value = state.text_orient;
   document.getElementById("chkRainbowDiscs").checked = !!state.disc_rainbow;
+  const c2p = document.getElementById("chkDiscTwoPiece");
+  if (c2p) c2p.checked = !!state.disc_two_piece;
+  const stw = document.getElementById("discSnapTolWrap");
+  if (stw) stw.style.display = state.disc_two_piece ? "block" : "none";
+  const rst = document.getElementById("rngDiscSnapTol");
+  if (rst) rst.value = state.disc_snap_tol || 0.15;
+  const vst = document.getElementById("valDiscSnapTol");
+  if (vst) vst.textContent = Number(state.disc_snap_tol || 0.15).toFixed(2) + " mm";
 
   document.getElementById("selPattern").value = state.pattern_id;
   document.getElementById("rngImgC").value = state.img_colors;
@@ -3411,11 +4366,13 @@ function syncUIToState() {
   document.getElementById("colText").value = state.text_hex;
   document.getElementById("colSolidText").value = state.text_hex;
   document.getElementById("colDisc").value = state.disc_hex;
+  const hd = document.getElementById("hexDisc"); if (hd && document.activeElement !== hd) hd.value = String(state.disc_hex || "#7C3AED").toUpperCase();
   document.getElementById("colDiscAccent").value = state.disc_accent_hex;
+  const hda = document.getElementById("hexDiscAccent"); if (hda && document.activeElement !== hda) hda.value = String(state.disc_accent_hex || "#FBBF24").toUpperCase();
 
   document.getElementById("selDiscDia").value = String(state.disc_dia);
   document.getElementById("selDiscStyle").value = state.disc_style;
-  document.getElementById("discAccentRow").style.display = state.disc_style.startsWith("dual_") ? "flex" : "none";
+  document.getElementById("discAccentRow").style.display = (state.disc_style.startsWith("dual_") || state.disc_two_piece) ? "block" : "none";
   const dcr = document.getElementById("discCustomRow");
   if (dcr) dcr.style.display = state.disc_style === "dual_custom" ? "block" : "none";
   document.getElementById("chkFront").checked = !!state.inc_front;
@@ -3428,10 +4385,36 @@ function syncUIToState() {
 
 function applyLang() {
   const dict = I18N[state.lang] || I18N.en;
+  const isPt = state.lang === "pt";
   document.querySelectorAll("[data-i18n]").forEach(el => {
     const k = el.getAttribute("data-i18n");
     if (dict[k]) el.textContent = dict[k];
   });
+  const selP = document.getElementById("selPreset");
+  if (selP && selP.options.length) {
+    Array.from(selP.options).forEach(o => {
+      const v = PRESETS[o.value];
+      if (v) o.textContent = `${(isPt && v.pt) ? v.pt : v.name} (${v.w}×${v.h} mm)`;
+    });
+  }
+  const selB = document.getElementById("selBinding");
+  if (selB && selB.options.length) {
+    const bMap = Object.fromEntries(BINDINGS.map(b => [b.id, b]));
+    Array.from(selB.options).forEach(o => {
+      const b = bMap[o.value];
+      if (b) o.textContent = (isPt && b.pt) ? b.pt : b.en;
+    });
+  }
+  const selS = document.getElementById("selStyle");
+  if (selS && selS.options.length && Array.isArray(STYLES)) {
+    const sMap = Object.fromEntries(STYLES.map(s => [s.id, s]));
+    Array.from(selS.options).forEach(o => {
+      const s = sMap[o.value];
+      if (s) o.textContent = (isPt && s.pt) ? s.pt : s.en;
+    });
+  }
+  const fSearch = document.getElementById("inpFontSearch");
+  if (fSearch && dict.ph_font_search) fSearch.placeholder = dict.ph_font_search;
 }
 
 function downloadB64(b64, filename, mime) {
@@ -3727,21 +4710,17 @@ window.__onHostMessage = function(raw) {
     return;
   }
   if (msg.type === "system_fonts" && Array.isArray(msg.fonts) && msg.fonts.length) {
-    const sel = document.getElementById("selFont");
-    if (sel && !sel.querySelector('optgroup[data-sys="1"]')) {
-      const grp = document.createElement("optgroup");
-      grp.setAttribute("data-sys", "1");
-      grp.label = "🖥️ System Fonts (" + msg.fonts.length + ")";
-      msg.fonts.forEach(f => {
-        const o = document.createElement("option");
-        o.value = f.path;
-        o.textContent = f.label;
-        grp.appendChild(o);
-      });
-      sel.appendChild(grp);
-      sel.value = state.font_style;
-    }
+    window.__allSysFonts = msg.fonts;
+    if (typeof window.renderFontList === "function") window.renderFontList();
     return;
+  }
+  if (msg.type === "preview_result") {
+    previewInFlight = false;
+    clearTimeout(previewGuardTimer);
+    if (previewQueued) {
+      previewQueued = false;
+      setTimeout(() => { if (!previewInFlight) _firePreviewNow(); }, 40);
+    }
   }
   if (msg.type === "preview_result" && msg.data && msg.data.ok) {
     const d = msg.data;
@@ -3763,8 +4742,15 @@ window.__onHostMessage = function(raw) {
     const qa = d.qa || {};
     const m = d.meta || {};
     lastTextBBox = m.text_bbox || null;
-    document.getElementById("qaText").textContent =
-      `✓ Passed all checks: ${qa.parts || 1} closed parts · 0 overlaps · ${qa.open_edges || 0} open edges · ${qa.holes_open || 0}/${qa.holes_total || 0} open holes`;
+    const qaBarEl = document.getElementById("qaBar");
+    let qaMsg = `✓ Passed all checks: ${qa.parts || 1} closed parts · 0 overlaps · ${qa.open_edges || 0} open edges · ${qa.holes_open || 0}/${qa.holes_total || 0} open holes`;
+    if (qa.thin_line_warning) {
+      qaMsg += ` · ⚠️ ${qa.thin_line_pct || 0}% thin details (<0.38mm) — increase Thicken Lines`;
+      if (qaBarEl) qaBarEl.classList.add("warn");
+    } else if (qaBarEl) {
+      qaBarEl.classList.remove("warn");
+    }
+    document.getElementById("qaText").textContent = qaMsg;
     document.getElementById("qaTime").textContent = `${d.elapsed_ms || 0} ms`;
     document.getElementById("stDims").textContent = `${m.cover_w}×${m.cover_h} mm · ${m.holes_count} holes`;
     document.getElementById("stPla").textContent = `~${m.grams_pla} g PLA · ~${m.est_min} min`;
@@ -3774,6 +4760,81 @@ window.__onHostMessage = function(raw) {
     const bedEl = document.getElementById("stBed");
     bedEl.textContent = m.fits_bed ? `Bed ${m.bed_mm} mm ✓` : `Exceeds ${m.bed_mm} mm!`;
     bedEl.className = "pill " + (m.fits_bed ? "ok" : "warn");
+  }
+  if (msg.type === "ai_config_result" && msg.data) {
+    const c = msg.data;
+    window.__aiCfg = c;
+    const badge = document.getElementById("aiActiveBadge");
+    const hint = document.getElementById("aiConfigHint");
+    const shortNames = {
+      pollinations: "Pollinations",
+      cloudflare: "Cloudflare AI",
+      huggingface: "HF FLUX.1",
+      gemini: "Gemini Image",
+      openai: "OpenAI",
+      ollama_image: "Local Image"
+    };
+    const defM = {
+      pollinations: "flux",
+      cloudflare: "flux-1-schnell",
+      huggingface: "FLUX.1-schnell",
+      gemini: "gemini-2.5-flash-image",
+      openai: "gpt-image-1",
+      ollama_image: "x/z-image-turbo"
+    };
+    const pv = c.ai_provider || "cloudflare";
+    let mName = (c.ai_model || "").trim() || defM[pv] || "";
+    if (mName.includes("/")) mName = mName.split("/").pop();
+    const ready = pv.startsWith("ollama") || (pv === "cloudflare" ? (!!c.has_api_key && !!c.has_account_id) : !!c.has_api_key);
+    const suffix = ready ? "" : (pv === "cloudflare" ? " (Set ID+Token)" : " (No Key)");
+    if (badge) badge.textContent = (ready ? "⚡ " : "🔑 ") + (shortNames[pv] || pv) + (mName ? " · " + mName : "") + suffix;
+    if (hint) hint.style.display = ready ? "none" : "block";
+    return;
+  }
+  if (msg.type === "ai_cover_result") {
+    const d = msg.data || {};
+    const btnGen = document.getElementById("btnAiGen");
+    const st = document.getElementById("aiStatus");
+    if (btnGen) { btnGen.disabled = false; btnGen.textContent = "✨ Generate Cover"; }
+    if (d.ok && d.data_url) {
+      const im = new Image();
+      im.onload = () => {
+        let finalImg = im;
+        const trimPct = Number(d.trim_bottom_pct || 0);
+        if (trimPct > 0 && trimPct < 0.2 && im.width > 64 && im.height > 64) {
+          const keepH = Math.max(64, Math.round(im.height * (1 - trimPct)));
+          const tc = document.createElement("canvas");
+          tc.width = im.width; tc.height = keepH;
+          tc.getContext("2d").drawImage(im, 0, 0, im.width, keepH, 0, 0, im.width, keepH);
+          finalImg = tc;
+        }
+        uploadedImg = finalImg;
+        imgZoom = 1.0; imgPanX = 0; imgPanY = 0;
+        state.palette_overrides = {}; state.palette_heights = {}; state.palette_hidden = []; state.base_color_idx = -1;
+        const palSel = document.getElementById("selAiPalette");
+        state.img_colors = (palSel && palSel.value === "bw2") ? 2 : 4;
+        state.art_mode = "image";
+        if (["PLANNER\n2027", "AGENDA\n2027", "STUDIO\nNOTES", "MY NOTES", "MATH"].includes(String(state.cover_text || "").trim())) {
+          state.cover_text = "";
+        }
+        document.getElementById("imgControls").style.display = "block";
+        document.getElementById("rngZoom").value = 100;
+        document.getElementById("valZoom").textContent = "100%";
+        const dropEl = document.getElementById("dropImg");
+        if (dropEl) dropEl.textContent = `✨ AI Cover (${d.kind === "svg" ? "Vector SVG" : "Raster"} · ${im.width}×${im.height})`;
+        if (st) { st.style.display = "block"; st.style.color = "var(--ok)"; st.textContent = "✅ " + (d.note || "AI Cover loaded! Adjust colors or click Export .3MF."); }
+        syncUIToState();
+        drawCropCanvas(true);
+        showToast("✨ AI Cover generated & vectorized!");
+      };
+      im.onerror = () => {
+        if (st) { st.style.display = "block"; st.style.color = "var(--warn)"; st.textContent = "⚠️ Generated image could not be decoded. Try regenerating."; }
+      };
+      im.src = d.data_url;
+    } else {
+      if (st) { st.style.display = "block"; st.style.color = "var(--warn)"; st.textContent = "⚠️ " + (d.error || "AI generation failed."); }
+    }
+    return;
   }
   if (msg.type === "export_result" && msg.data && msg.data.ok) {
     const d = msg.data;
@@ -3874,7 +4935,7 @@ function updateSelHud() {
     col.value = state.text_hex;
     sz.min = 30; sz.max = 175; sz.value = Math.round(state.text_scale * 100);
     rot.value = Math.round(state.text_rot || 0);
-    dup.style.display = "none"; del.style.display = "none";
+    dup.style.display = "none"; del.style.display = "inline-block";
   } else {
     const fe = state.free_elements[selectedObj.idx];
     if (!fe) { hud.style.display = "none"; return; }
@@ -3945,8 +5006,14 @@ function init() {
   document.querySelectorAll("#artSeg button").forEach(btn => {
     btn.addEventListener("click", () => {
       pushUndo();
-      state.art_mode = btn.dataset.mode;
-      syncUIToState(); requestPreview();
+      activeArtTab = btn.dataset.mode;
+      if (btn.dataset.mode === "ai") {
+        if (uploadedImg) state.art_mode = "image";
+        syncUIToState();
+      } else {
+        state.art_mode = btn.dataset.mode;
+        syncUIToState(); requestPreview();
+      }
     });
   });
 
@@ -3995,6 +5062,45 @@ function init() {
   bind("rngImgC", "img_colors", el => { state.palette_overrides = {}; state.palette_heights = {}; state.palette_hidden = []; state.base_color_idx = -1; return Number(el.value); });
   bind("inpText", "cover_text", el => el.value, "input");
   bind("selFont", "font_style", el => el.value);
+  const BUILTIN_FONTS = [
+    { value: "playful", label: "Playful Rounded" },
+    { value: "serif", label: "Classic Serif" },
+    { value: "clean", label: "Modern Clean" }
+  ];
+  window.renderFontList = function() {
+    const sel = document.getElementById("selFont");
+    if (!sel) return;
+    const fInp = document.getElementById("inpFontSearch");
+    const q = ((fInp && fInp.value) || "").trim().toLowerCase();
+    const curVal = state.font_style || sel.value || "playful";
+    sel.innerHTML = "";
+    BUILTIN_FONTS.forEach(bf => {
+      if (!q || bf.label.toLowerCase().includes(q) || bf.value === curVal) {
+        const o = document.createElement("option");
+        o.value = bf.value; o.textContent = bf.label;
+        sel.appendChild(o);
+      }
+    });
+    const sys = Array.isArray(window.__allSysFonts) ? window.__allSysFonts : [];
+    if (sys.length) {
+      const matched = q ? sys.filter(f => f.label.toLowerCase().includes(q) || f.path === curVal) : sys;
+      const grp = document.createElement("optgroup");
+      grp.setAttribute("data-sys", "1");
+      grp.label = q ? `🖥️ System Fonts (${matched.length} / ${sys.length})` : `🖥️ System Fonts (${sys.length})`;
+      matched.forEach(f => {
+        const o = document.createElement("option");
+        o.value = f.path; o.textContent = f.label;
+        grp.appendChild(o);
+      });
+      sel.appendChild(grp);
+    }
+    sel.value = curVal;
+    if (sel.value !== curVal && sel.options.length) {
+      sel.selectedIndex = 0;
+    }
+  };
+  const inpFS = document.getElementById("inpFontSearch");
+  if (inpFS) inpFS.addEventListener("input", () => window.renderFontList());
   bind("chkHalo", "text_halo", el => el.checked);
   bind("rngCurve", "text_curve", el => Number(el.value), "input");
   bind("rngTY", "text_y_pct", el => Number(el.value), "input");
@@ -4006,8 +5112,30 @@ function init() {
   bind("col3", "c3_hex", el => el.value, "input");
   bind("colText", "text_hex", el => el.value, "input");
   bind("colSolidText", "text_hex", el => el.value, "input");
-  bind("colDisc", "disc_hex", el => el.value, "input");
-  bind("colDiscAccent", "disc_accent_hex", el => el.value, "input");
+  bind("colDisc", "disc_hex", el => {
+    const hd = document.getElementById("hexDisc"); if (hd) hd.value = String(el.value).toUpperCase();
+    return el.value;
+  }, "input");
+  bind("colDiscAccent", "disc_accent_hex", el => {
+    const hda = document.getElementById("hexDiscAccent"); if (hda) hda.value = String(el.value).toUpperCase();
+    return el.value;
+  }, "input");
+  const wireHexInput = (inpId, colId, stateKey) => {
+    const el = document.getElementById(inpId);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      let v = el.value.trim();
+      if (v && !v.startsWith("#")) v = "#" + v;
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+        state[stateKey] = v.toLowerCase();
+        const cp = document.getElementById(colId);
+        if (cp) cp.value = v.toLowerCase();
+        requestPreview();
+      }
+    });
+  };
+  wireHexInput("hexDisc", "colDisc", "disc_hex");
+  wireHexInput("hexDiscAccent", "colDiscAccent", "disc_accent_hex");
   bind("selDiscDia", "disc_dia", el => Number(el.value));
   bind("selDiscStyle", "disc_style", el => el.value);
   bind("chkFront", "inc_front", el => el.checked);
@@ -4028,11 +5156,116 @@ function init() {
   bind("selScDens", "scatter_density", el => el.value);
   bind("selTextOrient", "text_orient", el => el.value);
   bind("chkRainbowDiscs", "disc_rainbow", el => el.checked);
-  document.getElementById("btnScShuffle").addEventListener("click", () => {
-    pushUndo();
-    state.scatter_seed = (state.scatter_seed + 13) % 9999;
-    requestPreview();
+  bind("inpCustomPitch", "custom_pitch", el => Number(el.value));
+  bind("selElasticSlots", "elastic_slots", el => el.value);
+  bind("rngElasticW", "elastic_width_mm", el => Number(el.value), "input");
+  bind("rngThicken", "line_thicken_mm", el => Number(el.value), "input");
+  bind("chkDiscTwoPiece", "disc_two_piece", el => el.checked);
+  bind("rngDiscSnapTol", "disc_snap_tol", el => Number(el.value), "input");
+
+  // --- AI Cover Studio (uses native OrcaSlicer Plugin Configuration) ---
+  const selAiPre = document.getElementById("selAiPreset");
+  const inpAiSubj = document.getElementById("inpAiSubject");
+  const inpAiPrompt = document.getElementById("inpAiPrompt");
+  let aiPromptEdited = false;
+
+  if (selAiPre && typeof AI_PROMPT_PRESETS === "object") {
+    Object.entries(AI_PROMPT_PRESETS).forEach(([k, v]) => {
+      const o = document.createElement("option");
+      o.value = k; o.textContent = v.label || k;
+      selAiPre.appendChild(o);
+    });
+  }
+
+  const selAiPal = document.getElementById("selAiPalette");
+  const aiPromptDet = document.getElementById("aiPromptDetails");
+  const buildAiPrompt = (forceReset = false) => {
+    const pKey = (selAiPre && selAiPre.value) || "botanical";
+    const palMode = (selAiPal && selAiPal.value) || "ams4";
+    const preset = (AI_PROMPT_PRESETS && AI_PROMPT_PRESETS[pKey]) || { template: "{subject}", placeholder: "" };
+    if (inpAiSubj && preset.placeholder) inpAiSubj.placeholder = preset.placeholder;
+    if (pKey === "custom") {
+      if (aiPromptDet) aiPromptDet.open = true;
+      if (forceReset) {
+        if (inpAiPrompt && !aiPromptEdited) inpAiPrompt.value = (inpAiSubj && inpAiSubj.value.trim()) || "";
+      } else if (!aiPromptEdited && inpAiPrompt) {
+        inpAiPrompt.value = (inpAiSubj && inpAiSubj.value.trim()) || "";
+      }
+      return;
+    }
+    const subj = (inpAiSubj && inpAiSubj.value.trim()) || (preset.placeholder || "botanical floral pattern").replace(/^e\.g\.\s*/i, "");
+    const tpl = String((palMode === "bw2" ? preset.template_bw : preset.template) || preset.template || "{subject}");
+    if (!aiPromptEdited || forceReset) {
+      if (inpAiPrompt) inpAiPrompt.value = tpl.replace("{subject}", subj);
+      if (forceReset) aiPromptEdited = false;
+    }
+  };
+  buildAiPrompt(true);
+
+  if (selAiPre) selAiPre.addEventListener("change", () => {
+    if (selAiPre.value === "custom") {
+      if (aiPromptDet) aiPromptDet.open = true;
+      if (inpAiPrompt && !aiPromptEdited) inpAiPrompt.value = (inpAiSubj && inpAiSubj.value.trim()) || "";
+      if (inpAiPrompt) inpAiPrompt.focus();
+    } else {
+      buildAiPrompt(true);
+    }
   });
+  if (selAiPal) selAiPal.addEventListener("change", () => {
+    if (selAiPre && selAiPre.value !== "custom") buildAiPrompt(true);
+  });
+  if (inpAiSubj) inpAiSubj.addEventListener("input", () => buildAiPrompt(false));
+  if (inpAiPrompt) inpAiPrompt.addEventListener("input", () => { aiPromptEdited = true; });
+
+  const btnResetP = document.getElementById("btnAiResetPrompt");
+  if (btnResetP) btnResetP.addEventListener("click", () => { buildAiPrompt(true); showToast("↺ Prompt reset to 3D-print template"); });
+
+  const btnCopyP = document.getElementById("btnAiCopyPrompt");
+  if (btnCopyP) btnCopyP.addEventListener("click", () => {
+    const txt = (inpAiPrompt && inpAiPrompt.value.trim()) || "";
+    if (!txt) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast("📋 3D-print prompt copied!")).catch(() => showToast("📋 Open 'Edit Full Prompt' above to copy"));
+    } else {
+      showToast("📋 Open 'Edit Full Prompt' above to copy");
+    }
+  });
+
+  const btnRefAi = document.getElementById("btnRefreshAiCfg");
+  if (btnRefAi) btnRefAi.addEventListener("click", () => {
+    sendHost({ action: "get_ai_config" });
+    showToast("🔄 Synced with OrcaSlicer Plugin Configuration");
+  });
+
+  const btnAiGen = document.getElementById("btnAiGen");
+  if (btnAiGen) btnAiGen.addEventListener("click", () => {
+    const pKey = (selAiPre && selAiPre.value) || "botanical";
+    const subjTxt = (inpAiSubj && inpAiSubj.value.trim()) || "";
+    const promptTxt = (inpAiPrompt && inpAiPrompt.value.trim()) || "";
+    const st = document.getElementById("aiStatus");
+    if (pKey === "custom" || aiPromptEdited) {
+      if (!promptTxt) {
+        if (st) { st.style.display = "block"; st.style.color = "var(--warn)"; st.textContent = "⚠️ Paste or type your custom prompt below first."; }
+        if (aiPromptDet) aiPromptDet.open = true;
+        if (inpAiPrompt) inpAiPrompt.focus();
+        return;
+      }
+    } else if (!subjTxt) {
+      if (st) { st.style.display = "block"; st.style.color = "var(--warn)"; st.textContent = "⚠️ Type a Subject / Theme first (or switch to Custom Prompt)."; }
+      if (inpAiSubj) inpAiSubj.focus();
+      return;
+    }
+    if (!promptTxt) {
+      if (st) { st.style.display = "block"; st.style.color = "var(--warn)"; st.textContent = "⚠️ Enter a subject or prompt first."; }
+      return;
+    }
+    btnAiGen.disabled = true; btnAiGen.textContent = "⏳ Generating...";
+    if (st) { st.style.display = "block"; st.style.color = "var(--muted)"; st.textContent = "⏳ Generating 3D-printable cover art (may take 10–40s)..."; }
+    sendHost({ action: "ai_generate_cover", prompt: promptTxt });
+  });
+
+  // Sync AI & Export config from OrcaSlicer's native Plugin Configuration on startup
+  setTimeout(() => sendHost({ action: "get_ai_config" }), 120);
 
   const RECIPES = {
     floral_cream:  { art_mode: "pattern", pattern_id: "botanical", cover_style: "facedown", base_hex: "#fef3c7", c1_hex: "#f472b6", c2_hex: "#facc15", c3_hex: "#4ade80", text_hex: "#9d174d", disc_hex: "#ec4899", cover_text: "AGENDA\n2027", text_curve: 0 },
@@ -4040,11 +5273,15 @@ function init() {
     candy_stripes: { art_mode: "pattern", pattern_id: "stripes", cover_style: "facedown", base_hex: "#fbcfe8", c1_hex: "#be185d", c2_hex: "#ffffff", c3_hex: "#f472b6", text_hex: "#1e3a8a", disc_hex: "#be185d", cover_text: "JOURNAL\nGIRL!!", text_curve: 15 },
     celestial:     { art_mode: "pattern", pattern_id: "celestial", cover_style: "facedown", base_hex: "#1e1b4b", c1_hex: "#a78bfa", c2_hex: "#fbbf24", c3_hex: "#f8fafc", text_hex: "#fef08a", disc_hex: "#7c3aed", disc_style: "dual_celestial", cover_text: "PLANNER\n2027", text_curve: 0 },
     bauhaus:       { art_mode: "pattern", pattern_id: "bauhaus", cover_style: "embossed", base_hex: "#f8fafc", c1_hex: "#ef4444", c2_hex: "#eab308", c3_hex: "#2563eb", text_hex: "#0f172a", disc_hex: "#0f172a", cover_text: "STUDIO\nNOTES", text_curve: 0 },
-    polka:         { art_mode: "pattern", pattern_id: "polka", cover_style: "facedown", base_hex: "#4c0519", c1_hex: "#f9a8d4", c2_hex: "#ffffff", c3_hex: "#be123c", text_hex: "#ffffff", disc_hex: "#f9a8d4", cover_text: "MY NOTES", text_curve: 0 }
+    polka:         { art_mode: "pattern", pattern_id: "polka", cover_style: "facedown", base_hex: "#4c0519", c1_hex: "#f9a8d4", c2_hex: "#ffffff", c3_hex: "#be123c", text_hex: "#ffffff", disc_hex: "#f9a8d4", cover_text: "MY NOTES", text_curve: 0 },
+    tri_cutout:    { art_mode: "pattern", pattern_id: "tri_gradient", cover_style: "cutout", base_hex: "#0f172a", c1_hex: "#38bdf8", c2_hex: "#818cf8", c3_hex: "#f8fafc", text_hex: "#38bdf8", disc_hex: "#38bdf8", cover_text: "", text_curve: 0 },
+    floral_bold:   { art_mode: "pattern", pattern_id: "floral_bold", cover_style: "facedown", base_hex: "#ec4899", c1_hex: "#18181b", c2_hex: "#fef08a", c3_hex: "#ffffff", text_hex: "#ffffff", disc_hex: "#18181b", cover_text: "", text_curve: 0 },
+    math_chalk:    { art_mode: "pattern", pattern_id: "math_chalk", cover_style: "facedown", base_hex: "#14532d", c1_hex: "#f8fafc", c2_hex: "#fde047", c3_hex: "#86efac", text_hex: "#f8fafc", disc_hex: "#15803d", cover_text: "MATH", text_curve: 0 }
   };
   document.querySelectorAll("#recipeChips .chip").forEach(btn => {
     btn.addEventListener("click", () => {
       pushUndo();
+      activeArtTab = "pattern";
       Object.assign(state, RECIPES[btn.dataset.recipe] || {});
       syncUIToState(); requestPreview();
     });
@@ -4061,6 +5298,23 @@ function init() {
       uploadedImg = im;
       imgZoom = 1.0; imgPanX = 0; imgPanY = 0;
       state.palette_overrides = {}; state.palette_heights = {}; state.palette_hidden = []; state.base_color_idx = -1;
+      try {
+        const tc = document.createElement("canvas");
+        tc.width = 48; tc.height = 48;
+        const tctx = tc.getContext("2d");
+        tctx.drawImage(im, 0, 0, 48, 48);
+        const px = tctx.getImageData(0, 0, 48, 48).data;
+        let vivid = 0, tot = 48 * 48;
+        for (let i = 0; i < px.length; i += 4) {
+          const mx = Math.max(px[i], px[i+1], px[i+2]), mn = Math.min(px[i], px[i+1], px[i+2]);
+          if (mx - mn > 32) vivid++;
+        }
+        state.img_colors = (vivid / tot < 0.04) ? 2 : 4;
+      } catch (_) {}
+      if (["PLANNER\n2027", "AGENDA\n2027", "STUDIO\nNOTES", "MY NOTES", "MATH"].includes(String(state.cover_text || "").trim())) {
+        state.cover_text = "";
+      }
+      activeArtTab = "image";
       state.art_mode = "image";
       document.getElementById("imgControls").style.display = "block";
       document.getElementById("rngZoom").value = 100;
@@ -4089,6 +5343,21 @@ function init() {
     imgZoom = 1.0; imgPanX = 0; imgPanY = 0;
     document.getElementById("rngZoom").value = 100; document.getElementById("valZoom").textContent = "100%";
     drawCropCanvas(true);
+  });
+  const btnSaveImg = document.getElementById("btnSaveImg");
+  if (btnSaveImg) btnSaveImg.addEventListener("click", () => {
+    if (!uploadedImg) { showToast("⚠️ No cover image loaded"); return; }
+    try {
+      const c = document.createElement("canvas");
+      c.width = uploadedImg.naturalWidth || uploadedImg.width || 1024;
+      c.height = uploadedImg.naturalHeight || uploadedImg.height || 1024;
+      c.getContext("2d").drawImage(uploadedImg, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL("image/png");
+      const b64 = dataUrl.split(",")[1] || "";
+      const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      downloadB64(b64, `orca_discbound_cover_${ts}.png`, "image/png");
+      showToast("💾 Cover PNG saved!");
+    } catch (e) { showToast("⚠️ Could not save PNG"); }
   });
   document.getElementById("btnRemoveImg").addEventListener("click", () => {
     uploadedImg = null;
@@ -4351,22 +5620,55 @@ function init() {
     document.getElementById("btn2dResult").classList.toggle("active", m === "cover");
     document.getElementById("btn2dCrop").classList.toggle("active", m === "crop");
     document.getElementById("img2d").style.display = m === "cover" ? "block" : "none";
-    document.getElementById("cropCv").style.display = m === "crop" ? "block" : "none";
-    if (m === "crop") drawCropCanvas(false);
+    const cvCrop = document.getElementById("cropCv");
+    cvCrop.style.display = m === "crop" ? "block" : "none";
+    cvCrop.style.cursor = "grab";
+    const ov = document.getElementById("editOverlay");
+    if (ov) {
+      ov.style.display = m === "cover" ? "block" : "none";
+      ov.style.pointerEvents = (m === "cover" && showEditHandles) ? "auto" : "none";
+    }
+    if (m === "crop") {
+      updateSelHud();
+      drawCropCanvas(false);
+    } else {
+      drawEditOverlay();
+    }
   };
   document.getElementById("btn2dResult").addEventListener("click", () => set2dMode("cover"));
   document.getElementById("btn2dCrop").addEventListener("click", () => set2dMode("crop"));
 
   const cropCv = document.getElementById("cropCv");
   let dragCrop = false, clx = 0, cly = 0;
-  cropCv.addEventListener("mousedown", e => { dragCrop = true; clx = e.clientX; cly = e.clientY; });
-  window.addEventListener("mouseup", () => { if (dragCrop) { dragCrop = false; drawCropCanvas(true); } });
+  cropCv.addEventListener("mousedown", e => {
+    e.preventDefault();
+    dragCrop = true; clx = e.clientX; cly = e.clientY;
+    cropCv.style.cursor = "grabbing";
+  });
+  window.addEventListener("mouseup", () => {
+    if (dragCrop) {
+      dragCrop = false;
+      cropCv.style.cursor = "grab";
+      drawCropCanvas(true);
+    }
+  });
   window.addEventListener("mousemove", e => {
     if (!dragCrop) return;
     imgPanX += (e.clientX - clx); imgPanY += (e.clientY - cly);
     clx = e.clientX; cly = e.clientY;
     drawCropCanvas(false);
   });
+  cropCv.addEventListener("wheel", e => {
+    if (cropViewMode !== "crop" || !uploadedImg) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.05 : -0.05;
+    imgZoom = Math.max(0.35, Math.min(2.4, Math.round((imgZoom + step) * 20) / 20));
+    const rz = document.getElementById("rngZoom");
+    const vz = document.getElementById("valZoom");
+    if (rz) rz.value = String(Math.round(imgZoom * 100));
+    if (vz) vz.textContent = Math.round(imgZoom * 100) + "%";
+    drawCropCanvas(true);
+  }, { passive: false });
 
   // 3D Viewport Controls (Front / 3/4 / Spin + Orbit)
   document.getElementById("btn3dFront").addEventListener("click", () => {
@@ -4505,12 +5807,31 @@ function init() {
     selectedObj = { type: "free", idx: state.free_elements.length - 1 };
     drawEditOverlay(); requestPreview();
   });
-  document.getElementById("hudDel").addEventListener("click", () => {
-    if (!selectedObj || selectedObj.type !== "free") return;
+  const deleteSelectedObj = () => {
+    if (!selectedObj) return;
     pushUndo();
-    state.free_elements.splice(selectedObj.idx, 1);
-    selectedObj = null;
-    drawEditOverlay(); requestPreview();
+    if (selectedObj.type === "text") {
+      state.cover_text = "";
+      selectedObj = null;
+      syncUIToState();
+      drawEditOverlay(); requestPreview();
+      return;
+    }
+    if (selectedObj.type === "free") {
+      state.free_elements.splice(selectedObj.idx, 1);
+      selectedObj = null;
+      drawEditOverlay(); requestPreview();
+    }
+  };
+  document.getElementById("hudDel").addEventListener("click", deleteSelectedObj);
+  window.addEventListener("keydown", e => {
+    if ((e.key === "Delete" || e.key === "Backspace") && selectedObj && showEditHandles && cropViewMode === "cover") {
+      const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        e.preventDefault();
+        deleteSelectedObj();
+      }
+    }
   });
 
   const ov = document.getElementById("editOverlay");
@@ -4633,6 +5954,8 @@ window.addEventListener("DOMContentLoaded", init);
 # ---------------------------------------------------------------------------
 # OrcaSlicer 2.5+ Plugin Registration & Host Message Dispatcher
 # ---------------------------------------------------------------------------
+import threading as _threading
+_ENGINE_LOCK = _threading.Lock()
 _ENGINE = DiscboundEngine()
 _DOCK_HANDLE: Any = None
 
@@ -4670,7 +5993,947 @@ def _read_active_orca_printer() -> Optional[Dict[str, Any]]:
         return None
 
 
-def _dispatch_message(msg: Any, post: Any = None) -> Dict[str, Any]:
+
+
+# ---------------------------------------------------------------------------
+# AI Cover Studio Backend (BYOK: Google Gemini, OpenAI, Local Ollama SVG/Image)
+# ---------------------------------------------------------------------------
+AI_PROMPT_PRESETS: Dict[str, Dict[str, str]] = {
+    "botanical": {
+        "label": "Botanical / Floral Vector Pattern (Best for AI)",
+        "placeholder": "e.g. lavender and wildflowers, monstera leaves, cherry blossoms",
+        "template": (
+            "Flat 2D vibrant 4-color vector screenprint clip art of {subject}, balanced botanical floral pattern "
+            "filling a pure flat warm cream-white #FDF8F0 canvas edge to edge. Use ONLY 4 bold solid flat colors "
+            "(deep forest green leaves, coral pink blossoms, royal purple accents, warm cream background) with thick "
+            "clean stems and bold petals, crisp vinyl decal style. STRICTLY flat 2D graphic file: NO gradients, "
+            "NO watercolor shading, NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, NO paper texture."
+        ),
+        "template_bw": (
+            "Flat 2D black-and-white vector stencil clip art of {subject}, balanced botanical floral pattern "
+            "filling a pure flat solid white #FFFFFF canvas edge to edge. Solid jet-black #000000 silhouettes "
+            "with thick clean stems and bold petals, linocut vinyl decal style, high contrast 2-color only. "
+            "STRICTLY flat 2D graphic file: NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, "
+            "NO gray tones, NO paper texture, NO grunge, NO border frame."
+        ),
+    },
+    "line_art": {
+        "label": "Minimalist Vector Illustration (Recipes / Gift / Pets)",
+        "placeholder": "e.g. cute cat with stars, coffee cup and croissant, math compass and ruler",
+        "template": (
+            "Flat 2D vibrant 4-color vector sticker illustration of {subject}, centered on a pure flat solid "
+            "cream-white #FFFFFF canvas with generous margins. Use ONLY 4 crisp solid flat colors with bold dark "
+            "outlines and clean geometric shapes, modern screenprint enamel-pin style. STRICTLY flat 2D graphic file: "
+            "NO gradients, NO shading, NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, NO texture."
+        ),
+        "template_bw": (
+            "Flat 2D minimalist black-and-white vector icon illustration of {subject}, centered on a pure flat "
+            "solid white #FFFFFF canvas with generous margins. Thick uniform jet-black #000000 monoline strokes, "
+            "bold vinyl sticker decal style, clean SVG clip art, 2-color only. "
+            "STRICTLY flat 2D graphic file: NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, "
+            "NO hatching, NO gray shading, NO texture, NO frame."
+        ),
+    },
+    "geometric": {
+        "label": "Geometric / Art Deco / Mandala Pattern",
+        "placeholder": "e.g. art deco sunburst arches, bauhaus geometric shapes, sacred geometry mandala",
+        "template": (
+            "Flat 2D vibrant 4-color bold geometric vector pattern of {subject}, filling a pure flat solid canvas "
+            "edge to edge. Use ONLY 4 harmonious solid flat colors (e.g. navy, terracotta coral, mustard gold, cream) "
+            "with crisp bold lines at least 2mm thick, mid-century modern screenprint style. STRICTLY flat 2D graphic file: "
+            "NO gradients, NO book, NO notebook, NO mockup, NO 3D, NO shadows, NO gray texture."
+        ),
+        "template_bw": (
+            "Flat 2D black-and-white bold geometric vector pattern of {subject}, filling a pure flat solid white "
+            "#FFFFFF canvas edge to edge. Crisp solid jet-black #000000 lines and shapes (minimum 2mm thick), "
+            "laser-cut stencil style, clean spacing, high contrast 2-color only. "
+            "STRICTLY flat 2D graphic file: NO book, NO notebook, NO mockup, NO 3D, NO shadows, NO gradients, NO gray tones."
+        ),
+    },
+    "lettering": {
+        "label": "Creative Lettering (Short English Quote)",
+        "placeholder": "e.g. GOOD VIBES ONLY, COFFEE FIRST, MATH 2027",
+        "template": (
+            "Flat 2D vibrant 4-color vector typographic poster graphic reading exact text \"{subject}\" in bold clean "
+            "block hand-lettering with playful flat decorative accents, centered on a pure flat solid cream #FDF8F0 canvas. "
+            "Use ONLY 4 solid flat colors, crisp screenprint vinyl decal style. STRICTLY flat 2D graphic file: "
+            "NO gradients, NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, NO grunge texture."
+        ),
+        "template_bw": (
+            "Flat 2D black-and-white vector typographic graphic reading exact text \"{subject}\" in bold clean "
+            "block hand-lettering, centered on a pure flat solid white #FFFFFF canvas. Solid jet-black #000000 "
+            "thick letters, crisp vinyl decal stencil style, high contrast 2-color only. "
+            "STRICTLY flat 2D graphic file: NO book, NO notebook, NO mockup, NO 3D perspective, NO shadows, "
+            "NO distressed grunge texture, NO gray tones."
+        ),
+    },
+    "name_flourish": {
+        "label": "Ornamental Frame / Crest (Add exact text in Card 3)",
+        "placeholder": "e.g. floral wreath frame with math symbols, starry celestial oval crest",
+        "template": (
+            "Flat 2D vibrant 4-color vector ornamental wreath frame and decorative border of {subject}, "
+            "leaving a large clean empty white center for custom text, on a pure flat solid white #FFFFFF canvas. "
+            "Use ONLY 4 bold solid flat colors with clean thick strokes, crisp screenprint decal style. "
+            "STRICTLY flat 2D graphic file: NO gradients, NO book, NO notebook, NO mockup, NO 3D, NO shadows, NO text."
+        ),
+        "template_bw": (
+            "Flat 2D black-and-white vector ornamental wreath frame and decorative crest of {subject}, "
+            "leaving a clean empty white center for custom text, on a pure flat solid white #FFFFFF canvas. "
+            "Solid jet-black #000000 thick clean strokes, vinyl decal stencil style, high contrast 2-color only. "
+            "STRICTLY flat 2D graphic file: NO book, NO notebook, NO mockup, NO 3D, NO shadows, NO text, NO gray tones."
+        ),
+    },
+    "custom": {
+        "label": "✏️ Custom Prompt (Freeform)",
+        "placeholder": "Optional — or paste your full prompt below",
+        "template": "{subject}",
+        "template_bw": "{subject}",
+    },
+}
+
+
+_AI_DEFAULT_HOSTS = [
+    "https://image.pollinations.ai",
+    "https://gen.pollinations.ai",
+    "https://api.cloudflare.com",
+    "https://router.huggingface.co",
+    "https://v3.fal.media",
+    "https://generativelanguage.googleapis.com",
+    "https://api.openai.com",
+    "http://127.0.0.1:11434",
+    "http://localhost:11434",
+]
+_AI_GRANTED_HOSTS = set(_AI_DEFAULT_HOSTS)
+
+
+def _ensure_ai_network_permission(extra_url: str = "") -> None:
+    if not orca or not hasattr(orca, "request_permissions"):
+        return
+    eu = str(extra_url or "").strip()
+    if not eu.startswith("http"):
+        return
+    parsed = urllib.parse.urlparse(eu)
+    base = f"{parsed.scheme}://{parsed.netloc}"
+    if not base or base in _AI_GRANTED_HOSTS:
+        return
+    try:
+        orca.request_permissions(network_http=[base], threading=True)
+        _AI_GRANTED_HOSTS.add(base)
+    except Exception:
+        pass
+
+
+def _http_json_post(url: str, body: Dict[str, Any], headers: Dict[str, str], timeout: int = 90) -> Tuple[int, Dict[str, Any]]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw)
+    except urllib.error.HTTPError as he:
+        raw = he.read().decode("utf-8", errors="replace")
+        try:
+            return he.code, json.loads(raw)
+        except Exception:
+            return he.code, {"error": f"HTTP {he.code}: {raw[:240]}"}
+    except Exception as exc:
+        return 0, {"error": str(exc)}
+
+
+def _ollama_list_local_models(base_url: str = "http://127.0.0.1:11434") -> Dict[str, Any]:
+    bu = str(base_url or "http://127.0.0.1:11434").strip().rstrip("/")
+    try:
+        req = urllib.request.Request(f"{bu}/api/tags", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        models = [str(m.get("name") or "") for m in (data.get("models") or []) if isinstance(m, dict) and m.get("name")]
+        return {"ok": True, "models": models}
+    except Exception as exc:
+        return {"ok": False, "models": [], "error": f"Could not reach Ollama at {bu}: {exc}"}
+
+
+def _ai_generate_cover(req_data: Dict[str, Any]) -> Dict[str, Any]:
+    provider = str(req_data.get("provider") or "pollinations").strip().lower()
+    api_key = str(req_data.get("api_key") or "").strip()
+    cf_acct = str(req_data.get("cloudflare_account_id") or "").strip()
+    model = str(req_data.get("model") or "").strip()
+    prompt = str(req_data.get("prompt") or "").strip()
+    ollama_url = str(req_data.get("ollama_url") or "http://127.0.0.1:11434").strip().rstrip("/")
+    if not prompt:
+        return {"ok": False, "error": "Please enter a subject or prompt first."}
+
+    if provider == "pollinations":
+        if not api_key:
+            return {"ok": False, "error": "Enter your free Pollinations API key from enter.pollinations.ai in OrcaSlicer → Plugins → Configuration (needed for real FLUX; or use Cloudflare Workers AI for ~170 free FLUX.1/day)."}
+        pm = model or "flux"
+        seed = int((time.time() * 1000) % 9999991) + 1
+        qp = urllib.parse.quote(prompt[:900], safe="")
+        hdrs = {"User-Agent": "OrcaDiscboundNotebookStudio/2.2", "Accept": "image/*", "Authorization": f"Bearer {api_key}"}
+        url = f"https://gen.pollinations.ai/image/{qp}?model={urllib.parse.quote(pm)}&width=768&height=1024&seed={seed}"
+        req = urllib.request.Request(url, method="GET", headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw_bytes = resp.read()
+                ctype = str(resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+            if ctype.startswith("image/") and len(raw_bytes) > 512:
+                b64_img = base64.b64encode(raw_bytes).decode("ascii")
+                return {
+                    "ok": True,
+                    "kind": "raster",
+                    "data_url": f"data:{ctype};base64,{b64_img}",
+                    "trim_bottom_pct": 0.0 if api_key else 0.06,
+                    "note": f"Generated with Pollinations ({pm})! Adjust colors or click Export .3MF.",
+                }
+            txt = raw_bytes.decode("utf-8", errors="replace")[:260]
+            return {"ok": False, "error": f"Pollinations returned non-image response: {txt}"}
+        except urllib.error.HTTPError as he:
+            err_raw = ""
+            try:
+                err_raw = he.read().decode("utf-8", errors="replace")[:240]
+            except Exception:
+                err_raw = str(he)
+            if he.code in (429, 502, 503):
+                return {"ok": False, "error": f"Pollinations free queue is busy (HTTP {he.code}). Retry in a few seconds, add a free key from enter.pollinations.ai, or switch to Cloudflare Workers AI (~200 free FLUX.1/day) in Plugin Configuration."}
+            return {"ok": False, "error": f"Pollinations HTTP {he.code}: {err_raw}"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Pollinations error: {exc}"}
+
+    if provider == "cloudflare":
+        if not cf_acct or not api_key:
+            return {"ok": False, "error": "Enter your free Cloudflare Account ID and Workers AI API Token in OrcaSlicer → Plugins → Configuration (10,000 Neurons/day free, ~200 FLUX.1 images/day, no card needed)."}
+        cm = model or "@cf/black-forest-labs/flux-1-schnell"
+        url = f"https://api.cloudflare.com/client/v4/accounts/{urllib.parse.quote(cf_acct)}/ai/run/{cm}"
+        cf_body: Dict[str, Any] = {"prompt": prompt}
+        if "flux-1-schnell" in cm:
+            cf_body["steps"] = 4
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(cf_body).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, image/png, image/jpeg",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw_bytes = resp.read()
+                ctype = str(resp.headers.get("Content-Type") or "application/json").split(";")[0].strip()
+            if ctype.startswith("image/") and len(raw_bytes) > 512:
+                b64_img = base64.b64encode(raw_bytes).decode("ascii")
+                return {
+                    "ok": True,
+                    "kind": "raster",
+                    "data_url": f"data:{ctype};base64,{b64_img}",
+                    "note": f"Generated with Cloudflare Workers AI ({cm.split('/')[-1]})!",
+                }
+            payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            res_obj = payload.get("result") if isinstance(payload, dict) else None
+            b64_img = str(res_obj.get("image") or "") if isinstance(res_obj, dict) else ""
+            if b64_img:
+                mime = "image/png" if b64_img.startswith("iVBOR") else "image/jpeg"
+                return {
+                    "ok": True,
+                    "kind": "raster",
+                    "data_url": f"data:{mime};base64,{b64_img}",
+                    "note": f"Generated with Cloudflare Workers AI ({cm.split('/')[-1]})!",
+                }
+            errs = payload.get("errors") if isinstance(payload, dict) else None
+            err_msg = str((errs[0].get("message") if isinstance(errs, list) and errs and isinstance(errs[0], dict) else payload))[:280]
+            return {"ok": False, "error": f"Cloudflare Workers AI error: {err_msg}"}
+        except urllib.error.HTTPError as he:
+            err_txt = ""
+            try:
+                err_raw = he.read().decode("utf-8", errors="replace")
+                err_obj = json.loads(err_raw)
+                errs = err_obj.get("errors") if isinstance(err_obj, dict) else None
+                err_txt = str((errs[0].get("message") if isinstance(errs, list) and errs and isinstance(errs[0], dict) else err_raw))[:280]
+            except Exception:
+                err_txt = str(he)
+            return {"ok": False, "error": f"Cloudflare HTTP {he.code}: {err_txt}"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Cloudflare Workers AI error: {exc}"}
+
+    if provider == "huggingface":
+        if not api_key:
+            return {"ok": False, "error": "Enter your Hugging Face token (requires HF PRO or Inference Credits) in OrcaSlicer → Plugins → Configuration — or switch to Pollinations / Cloudflare Workers AI for free."}
+        hm = model or "black-forest-labs/FLUX.1-schnell"
+        if hm == "black-forest-labs/FLUX.1-schnell":
+            url = "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell"
+            body_bytes = json.dumps({"prompt": prompt, "image_size": "portrait_4_3"}).encode("utf-8")
+            accept_hdr = "application/json, image/png"
+        elif hm == "black-forest-labs/FLUX.1-dev":
+            url = "https://router.huggingface.co/fal-ai/fal-ai/flux/dev"
+            body_bytes = json.dumps({"prompt": prompt, "image_size": "portrait_4_3"}).encode("utf-8")
+            accept_hdr = "application/json, image/png"
+        else:
+            url = f"https://router.huggingface.co/hf-inference/models/{hm}"
+            body_bytes = json.dumps({"inputs": prompt, "parameters": {"width": 768, "height": 1024}}).encode("utf-8")
+            accept_hdr = "image/png, application/json"
+        req = urllib.request.Request(
+            url,
+            data=body_bytes,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "Accept": accept_hdr,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw_bytes = resp.read()
+                ctype = str(resp.headers.get("Content-Type") or "image/png").split(";")[0].strip()
+            if ctype.startswith("image/") and len(raw_bytes) > 512:
+                b64_img = base64.b64encode(raw_bytes).decode("ascii")
+                return {
+                    "ok": True,
+                    "kind": "raster",
+                    "data_url": f"data:{ctype};base64,{b64_img}",
+                    "note": f"Generated with Hugging Face ({hm.split('/')[-1]})!",
+                }
+            payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            imgs = payload.get("images") if isinstance(payload, dict) else None
+            if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict) and imgs[0].get("url"):
+                img_u = str(imgs[0]["url"])
+                _ensure_ai_network_permission(img_u)
+                dl_req = urllib.request.Request(img_u, headers={"User-Agent": "OrcaDiscboundNotebookStudio/2.2"})
+                with urllib.request.urlopen(dl_req, timeout=60) as dr:
+                    dl_bytes = dr.read()
+                    dl_mime = str(dr.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+                b64_img = base64.b64encode(dl_bytes).decode("ascii")
+                return {
+                    "ok": True,
+                    "kind": "raster",
+                    "data_url": f"data:{dl_mime};base64,{b64_img}",
+                    "note": f"Generated with Hugging Face ({hm.split('/')[-1]})!",
+                }
+            return {"ok": False, "error": f"Hugging Face returned unexpected response: {str(payload)[:260]}"}
+        except urllib.error.HTTPError as he:
+            err_txt = ""
+            try:
+                err_raw = he.read().decode("utf-8", errors="replace")
+                err_obj = json.loads(err_raw)
+                err_txt = str(err_obj.get("error") or err_raw)[:280]
+            except Exception:
+                err_txt = str(he)
+            if he.code in (402, 403):
+                return {"ok": False, "error": f"Hugging Face HTTP {he.code}: Free inference credits exhausted (HF PRO/credits required). Switch to Pollinations (Free) or Cloudflare Workers AI (~200 FLUX.1/day free) in Plugin Configuration."}
+            return {"ok": False, "error": f"Hugging Face HTTP {he.code}: {err_txt}"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Hugging Face error: {exc}"}
+
+    if provider == "gemini":
+        if not api_key:
+            return {"ok": False, "error": "Enter your Google Gemini API key in OrcaSlicer → Plugins → Configuration."}
+        gm = model or "gemini-2.5-flash-image"
+        if gm.startswith("imagen-"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(gm)}:predict?key={urllib.parse.quote(api_key)}"
+            st, payload = _http_json_post(
+                url,
+                {"instances": [{"prompt": prompt}], "parameters": {"sampleCount": 1, "aspectRatio": "3:4"}},
+                headers={},
+                timeout=90,
+            )
+            preds = payload.get("predictions") if isinstance(payload, dict) else None
+            if isinstance(preds, list) and preds and isinstance(preds[0], dict) and preds[0].get("bytesBase64Encoded"):
+                mime = str(preds[0].get("mimeType") or "image/png")
+                return {"ok": True, "kind": "raster", "data_url": f"data:{mime};base64,{preds[0]['bytesBase64Encoded']}", "note": f"Generated with {gm}!"}
+            err_msg = str(((payload.get("error") or {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")) or f"Imagen returned HTTP {st}.")
+            return {"ok": False, "error": err_msg}
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(gm)}:generateContent?key={urllib.parse.quote(api_key)}"
+        st, payload = _http_json_post(
+            url,
+            {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseModalities": ["IMAGE", "TEXT"]},
+            },
+            headers={},
+            timeout=90,
+        )
+        cands = payload.get("candidates") if isinstance(payload, dict) else None
+        if isinstance(cands, list):
+            for c in cands:
+                parts = ((c.get("content") or {}).get("parts") or []) if isinstance(c, dict) else []
+                for pt in parts:
+                    inl = pt.get("inlineData") or pt.get("inline_data")
+                    if isinstance(inl, dict) and inl.get("data"):
+                        mime = str(inl.get("mimeType") or inl.get("mime_type") or "image/png")
+                        return {"ok": True, "kind": "raster", "data_url": f"data:{mime};base64,{inl['data']}", "note": f"Generated with {gm}!"}
+        err_msg = str(((payload.get("error") or {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")) or f"Gemini Image returned HTTP {st}.")
+        if st == 429 or "limit: 0" in err_msg.lower():
+            return {"ok": False, "error": "Gemini Image requires billing enabled on Google AI Studio (Free Tier limit is 0). Tip: switch to Pollinations (Free, no key) or Cloudflare Workers AI (~200 FLUX.1/day free) in Plugin Configuration."}
+        return {"ok": False, "error": err_msg}
+
+    if provider == "openai":
+        if not api_key:
+            return {"ok": False, "error": "Enter your OpenAI API key in OrcaSlicer → Plugins → Configuration."}
+        om = model or "gpt-image-1"
+        body: Dict[str, Any] = {"model": om, "prompt": prompt, "size": "1024x1536" if om == "gpt-image-1" else "1024x1792"}
+        if om != "gpt-image-1":
+            body["response_format"] = "b64_json"
+        st, payload = _http_json_post(
+            "https://api.openai.com/v1/images/generations",
+            body,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=90,
+        )
+        dlist = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(dlist, list) and dlist and isinstance(dlist[0], dict):
+            b64 = dlist[0].get("b64_json")
+            if b64:
+                return {"ok": True, "kind": "raster", "data_url": f"data:image/png;base64,{b64}", "note": f"Generated with {om}!"}
+            img_u = dlist[0].get("url")
+            if isinstance(img_u, str) and img_u.startswith("http"):
+                try:
+                    with urllib.request.urlopen(img_u, timeout=30) as r:
+                        b64_dl = base64.b64encode(r.read()).decode("ascii")
+                    return {"ok": True, "kind": "raster", "data_url": f"data:image/png;base64,{b64_dl}", "note": f"Generated with {om}!"}
+                except Exception:
+                    pass
+        err_msg = str(((payload.get("error") or {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")) or f"OpenAI image generation failed (HTTP {st}).")
+        return {"ok": False, "error": err_msg}
+
+    if provider == "ollama_image":
+        lm = model or "x/z-image-turbo"
+        st, payload = _http_json_post(
+            f"{ollama_url}/v1/images/generations",
+            {"model": lm, "prompt": prompt, "size": "768x1024", "response_format": "b64_json"},
+            headers={},
+            timeout=120,
+        )
+        dlist = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(dlist, list) and dlist and isinstance(dlist[0], dict) and dlist[0].get("b64_json"):
+            return {"ok": True, "kind": "raster", "data_url": f"data:image/png;base64,{dlist[0]['b64_json']}", "note": f"Generated locally with {lm}!"}
+        err_msg = str(payload.get("error") or f"Local image endpoint returned HTTP {st}. Make sure Ollama Image / Stable Diffusion / ComfyUI is running at {ollama_url}.")
+        return {"ok": False, "error": err_msg}
+
+    return {"ok": False, "error": f"Unknown AI provider: {provider}"}
+
+
+# ---------------------------------------------------------------------------
+# Native OrcaSlicer Plugin Configuration Store (has_config_ui / get_config_ui)
+# ---------------------------------------------------------------------------
+class DiscboundConfigStore:
+    _capabilities: List[Any] = []
+    _VALID_PROVIDERS = ("pollinations", "cloudflare", "huggingface", "gemini", "openai", "ollama_image")
+    _KEY_FIELDS = ("key_pollinations", "key_cloudflare", "key_huggingface", "key_gemini", "key_openai")
+    _cache: Dict[str, Any] = {
+        "ai_provider": "cloudflare",
+        "ai_model": "@cf/black-forest-labs/flux-1-schnell",
+        "ai_custom_model": "",
+        "key_pollinations": "",
+        "key_cloudflare": "",
+        "cloudflare_account_id": "",
+        "key_huggingface": "",
+        "key_gemini": "",
+        "key_openai": "",
+        "ollama_url": "http://127.0.0.1:11434",
+        "export_mode": "download",
+        "custom_export_dir": "",
+        "ai_save_dir": "",
+        "updated_at": 0,
+    }
+
+    @classmethod
+    def default_config_dict(cls) -> Dict[str, Any]:
+        return {
+            "ai_provider": "cloudflare",
+            "ai_model": "@cf/black-forest-labs/flux-1-schnell",
+            "ai_custom_model": "",
+            "key_pollinations": "",
+            "key_cloudflare": "",
+            "cloudflare_account_id": "",
+            "key_huggingface": "",
+            "key_gemini": "",
+            "key_openai": "",
+            "ollama_url": "http://127.0.0.1:11434",
+            "export_mode": "download",
+            "custom_export_dir": "",
+            "ai_save_dir": "",
+            "updated_at": 0,
+        }
+
+    @classmethod
+    def register(cls, cap: Any) -> None:
+        if cap is not None and cap not in cls._capabilities:
+            cls._capabilities.append(cap)
+
+    @classmethod
+    def active_key(cls, cfg: Optional[Dict[str, Any]] = None) -> str:
+        c = cfg or cls._cache
+        pv = str(c.get("ai_provider") or "pollinations").strip().lower()
+        return str(c.get(f"key_{pv}") or "").strip()
+
+    @classmethod
+    def active_model(cls, cfg: Optional[Dict[str, Any]] = None) -> str:
+        c = cfg or cls._cache
+        cm = str(c.get("ai_custom_model") or "").strip()
+        return cm if cm else str(c.get("ai_model") or "").strip()
+
+    @classmethod
+    def _sanitize_provider(cls, raw_pv: Any, cfg: Dict[str, Any]) -> str:
+        pv = str(raw_pv or "").strip().lower()
+        if pv in cls._VALID_PROVIDERS:
+            return pv
+        return "pollinations"
+
+    @classmethod
+    def load(cls, cap: Any = None) -> Dict[str, Any]:
+        if cap is not None:
+            cls.register(cap)
+        best_upd = int(cls._cache.get("updated_at") or 0)
+        for c in list(cls._capabilities):
+            if hasattr(c, "get_config"):
+                try:
+                    raw = c.get_config()
+                    parsed = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw if isinstance(raw, dict) else {})
+                    if not isinstance(parsed, dict) or not parsed:
+                        continue
+                    for kk in cls._KEY_FIELDS:
+                        kv = str(parsed.get(kk) or "").strip()
+                        if kv and kv != "__KEEP__":
+                            cls._cache[kk] = kv
+                    if str(parsed.get("cloudflare_account_id") or "").strip():
+                        cls._cache["cloudflare_account_id"] = str(parsed.get("cloudflare_account_id")).strip()
+                    cap_upd = int(parsed.get("updated_at") or 0)
+                    cap_pv = str(parsed.get("ai_provider") or "").strip().lower()
+                    has_modern_fields = (cap_pv in cls._VALID_PROVIDERS) or ("key_pollinations" in parsed) or ("key_cloudflare" in parsed)
+                    if (cap_upd > best_upd) or (cap_upd == best_upd and has_modern_fields):
+                        for k in cls.default_config_dict().keys():
+                            if k == "updated_at":
+                                continue
+                            if k in parsed and parsed[k] is not None:
+                                v = str(parsed[k]).strip()
+                                if k.startswith("key_") and (not v or v == "__KEEP__"):
+                                    continue
+                                if k == "ai_provider" and v not in cls._VALID_PROVIDERS:
+                                    continue
+                                cls._cache[k] = v
+                        best_upd = max(best_upd, cap_upd)
+                        cls._cache["updated_at"] = best_upd
+                except Exception:
+                    pass
+        cls._cache["ai_provider"] = cls._sanitize_provider(cls._cache.get("ai_provider"), cls._cache)
+        return dict(cls._cache)
+
+    @classmethod
+    def save(cls, updates: Dict[str, Any], cap: Any = None) -> Dict[str, Any]:
+        if cap is not None:
+            cls.register(cap)
+        for k in cls.default_config_dict().keys():
+            if k == "updated_at":
+                continue
+            if k in updates and updates[k] is not None:
+                v = str(updates[k]).strip()
+                if k.startswith("key_") and v == "__KEEP__":
+                    continue
+                if k == "ai_provider" and v not in cls._VALID_PROVIDERS:
+                    continue
+                cls._cache[k] = v
+        cls._cache["ai_provider"] = cls._sanitize_provider(cls._cache.get("ai_provider"), cls._cache)
+        cls._cache["updated_at"] = int(time.time() * 1000)
+        payload_str = json.dumps(cls._cache, ensure_ascii=False)
+        for c in list(cls._capabilities):
+            for fn_name in ("save_config", "set_config"):
+                if hasattr(c, fn_name):
+                    try:
+                        getattr(c, fn_name)(payload_str)
+                        break
+                    except Exception:
+                        pass
+        return dict(cls._cache)
+
+    @classmethod
+    def public_summary(cls) -> Dict[str, Any]:
+        cfg = cls.load()
+        pv = cls._sanitize_provider(cfg.get("ai_provider"), cfg)
+        return {
+            "ai_provider": pv,
+            "ai_model": cls.active_model(cfg),
+            "ollama_url": cfg.get("ollama_url", "http://127.0.0.1:11434"),
+            "has_api_key": bool(cls.active_key(cfg)),
+            "has_account_id": bool(str(cfg.get("cloudflare_account_id") or "").strip()),
+            "export_mode": cfg.get("export_mode", "download"),
+            "custom_export_dir": cfg.get("custom_export_dir", ""),
+            "ai_save_dir": cfg.get("ai_save_dir", ""),
+        }
+
+
+def build_config_ui_html(cap: Any = None) -> str:
+    cfg = DiscboundConfigStore.load(cap)
+    app_lang = "en"
+    if orca and hasattr(orca, "host") and hasattr(orca.host, "app_language"):
+        try:
+            al = str(orca.host.app_language() or "en").lower()
+            if al.startswith("pt"):
+                app_lang = "pt"
+        except Exception:
+            pass
+    cfg_json = json.dumps({
+        "lang": app_lang,
+        "ai_provider": cfg.get("ai_provider", "cloudflare"),
+        "ai_model": cfg.get("ai_model", "@cf/black-forest-labs/flux-1-schnell"),
+        "ai_custom_model": cfg.get("ai_custom_model", ""),
+        "cloudflare_account_id": cfg.get("cloudflare_account_id", ""),
+        "has_keys": {
+            "pollinations": bool(str(cfg.get("key_pollinations", "")).strip()),
+            "cloudflare": bool(str(cfg.get("key_cloudflare", "")).strip()),
+            "huggingface": bool(str(cfg.get("key_huggingface", "")).strip()),
+            "gemini": bool(str(cfg.get("key_gemini", "")).strip()),
+            "openai": bool(str(cfg.get("key_openai", "")).strip()),
+        },
+        "ollama_url": cfg.get("ollama_url", "http://127.0.0.1:11434"),
+        "export_mode": cfg.get("export_mode", "download"),
+        "custom_export_dir": cfg.get("custom_export_dir", ""),
+        "ai_save_dir": cfg.get("ai_save_dir", ""),
+    }, ensure_ascii=False)
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Orca Discbound Notebook Studio — Configuration</title>
+<style>
+:root { --bg:#0f141e; --card:#171e2c; --inp:#0d121b; --border:#283347; --text:#f1f5f9; --muted:#94a3b8; --accent:#ec4899; --ok:#34d399; --warn:#fbbf24; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:12.5px; padding:14px; }
+.wrap { max-width:680px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+.head { display:flex; align-items:center; justify-content:space-between; }
+.title { font-size:15px; font-weight:800; }
+.badge { font-size:11px; font-weight:700; padding:2px 9px; border-radius:999px; background:rgba(236,72,153,.18); color:#f472b6; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+.card-t { font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; color:#38bdf8; }
+label { display:block; font-size:11.5px; font-weight:700; color:#e2e8f0; margin-bottom:4px; }
+input, select { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border); background:var(--inp); color:var(--text); font-size:12.5px; }
+input:focus, select:focus { outline:none; border-color:var(--accent); }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+@media (max-width:520px) { .grid2 { grid-template-columns:1fr; } }
+.row { display:flex; gap:8px; align-items:center; }
+.row > * { flex:1; min-width:0; }
+.btn { border:1px solid var(--border); background:#232d40; color:var(--text); padding:8px 13px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.btn:hover { filter:brightness(1.1); }
+.hint { font-size:11px; color:var(--muted); line-height:1.45; }
+.msg { display:none; padding:9px 11px; border-radius:8px; font-size:11.5px; font-weight:600; }
+.msg.ok { display:block; background:rgba(52,211,153,.14); color:var(--ok); border:1px solid rgba(52,211,153,.35); }
+.msg.warn { display:block; background:rgba(251,191,36,.12); color:var(--warn); border:1px solid rgba(251,191,36,.35); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div class="title" id="txtTitle">📓 Orca Discbound Notebook Studio — Settings</div>
+    <span class="badge">v""" + PLUGIN_VERSION + """</span>
+  </div>
+
+  <div class="card">
+    <div class="card-t" id="secAi">🤖 AI Image Cover Engine (Real Image Models)</div>
+    <div class="grid2">
+      <div>
+        <label for="cfgProvider" id="lblProv">Active AI Provider:</label>
+        <select id="cfgProvider">
+          <option value="cloudflare">☁️ Cloudflare Workers AI — FLUX.1 (Free ~170/day, No Card)</option>
+          <option value="pollinations">🌸 Pollinations.ai — FLUX (Free Key at enter.pollinations.ai)</option>
+          <option value="huggingface">🤗 Hugging Face — FLUX.1 via fal-ai (Credits / PRO)</option>
+          <option value="gemini">✨ Google Gemini Image (Pay-as-you-go)</option>
+          <option value="openai">🤖 OpenAI Image (GPT-Image-1 / DALL-E 3)</option>
+          <option value="ollama_image">🦙 Local Image API (Ollama / SD / ComfyUI)</option>
+        </select>
+      </div>
+      <div>
+        <label for="cfgModel" id="lblModel">Provider Primary Model:</label>
+        <select id="cfgModel"></select>
+      </div>
+    </div>
+
+    <div id="rowCfAcct" style="display:none">
+      <label for="cfgCfAcct" id="lblCfAcct">Cloudflare Account ID:</label>
+      <input type="text" id="cfgCfAcct" placeholder="e.g. a1b2c3d4e5f6... (Cloudflare Dashboard → Workers AI → Use REST API)" autocomplete="off"/>
+    </div>
+
+    <div id="rowKey">
+      <label for="cfgKey"><span id="lblKey">API Key for Selected Provider:</span> <span id="keyState" style="color:var(--ok)"></span></label>
+      <div class="row">
+        <input type="password" id="cfgKey" placeholder="Paste your API key / token" autocomplete="off"/>
+        <button class="btn" id="btnToggleKey" style="flex:none" title="Show / Hide">👁️</button>
+      </div>
+      <div class="hint" id="vaultHint">Multi-AI Vault active: Pollinations works free without a key (or add a free enter.pollinations.ai key); Cloudflare Workers AI gives ~200 free FLUX.1 images/day with no card!</div>
+    </div>
+
+    <div id="rowOllama" style="display:none">
+      <label for="cfgOllamaUrl" id="lblOUrl">Local Image Server URL (Ollama / ComfyUI / Forge):</label>
+      <div class="row">
+        <input type="text" id="cfgOllamaUrl" value="http://127.0.0.1:11434"/>
+        <button class="btn" id="btnDetectOllama" style="flex:none">🔍 Detect Models</button>
+      </div>
+    </div>
+
+    <div>
+      <label for="cfgCustomModel" id="lblCustom">Custom Model ID (optional — overrides dropdown):</label>
+      <input type="text" id="cfgCustomModel" placeholder="e.g. @cf/black-forest-labs/flux-1-schnell, imagen-3.0-generate-002"/>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-t" id="secExp">📁 Export &amp; AI Auto-Save Folders</div>
+    <div class="grid2">
+      <div>
+        <label for="cfgExportMode" id="lblExpMode">Default Export Mode:</label>
+        <select id="cfgExportMode">
+          <option value="download">Instant Download (Default)</option>
+          <option value="custom_dir">Custom Folder Path</option>
+        </select>
+      </div>
+      <div id="rowExpDir" style="display:none">
+        <label for="cfgExportDir" id="lblExpDir">Custom Export Folder:</label>
+        <div class="row" style="gap:6px">
+          <input type="text" id="cfgExportDir" placeholder="C:\\Users\\You\\3DPrints\\Notebooks" style="flex:1"/>
+          <button class="btn" type="button" id="btnPickExpDir" style="flex:none;padding:7px 10px">📁</button>
+        </div>
+      </div>
+    </div>
+    <div>
+      <label for="cfgAiSaveDir" id="lblAiSaveDir">AI Covers Auto-Save Folder (optional — auto-saves every AI cover as PNG):</label>
+      <div class="row" style="gap:6px">
+        <input type="text" id="cfgAiSaveDir" placeholder="C:\\Users\\You\\Pictures\\OrcaDiscbound_AI_Covers" style="flex:1"/>
+        <button class="btn" type="button" id="btnPickAiDir" style="flex:none;padding:7px 10px">📁 Use Default Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row" style="justify-content:flex-end">
+    <button class="btn primary" id="btnSaveCfg" style="flex:none">💾 Save Configuration</button>
+  </div>
+  <div id="cfgMsg" class="msg"></div>
+</div>
+<script>
+const INIT_CFG = """ + cfg_json + r""";
+const MODEL_CATALOG = {
+  pollinations: [
+    { id: "flux", label: "flux (Recommended — Free & Sharp)" },
+    { id: "turbo", label: "turbo (Fastest — Free)" },
+    { id: "zimage", label: "zimage (Stylized — Free)" }
+  ],
+  cloudflare: [
+    { id: "@cf/black-forest-labs/flux-1-schnell", label: "FLUX.1-schnell (Recommended — ~200 Free/day)" },
+    { id: "@cf/black-forest-labs/flux-2-klein-4b", label: "FLUX.2 Klein 4B (~95 Free/day)" },
+    { id: "@cf/stabilityai/stable-diffusion-xl-base-1.0", label: "Stable Diffusion XL 1.0 Base" }
+  ],
+  huggingface: [
+    { id: "black-forest-labs/FLUX.1-schnell", label: "FLUX.1-schnell (via fal-ai · HF Credits/PRO)" },
+    { id: "black-forest-labs/FLUX.1-dev", label: "FLUX.1-dev (via fal-ai · HF Credits/PRO)" },
+    { id: "stabilityai/stable-diffusion-3-medium", label: "Stable Diffusion 3 Medium (hf-inference)" }
+  ],
+  gemini: [
+    { id: "gemini-2.5-flash-image", label: "gemini-2.5-flash-image (Recommended — Nano Banana)" },
+    { id: "imagen-3.0-generate-002", label: "imagen-3.0-generate-002 (Imagen 3)" }
+  ],
+  openai: [
+    { id: "gpt-image-1", label: "gpt-image-1 (Recommended — Best Typography)" },
+    { id: "dall-e-3", label: "dall-e-3 (Classic HD)" }
+  ],
+  ollama_image: [
+    { id: "x/z-image-turbo", label: "x/z-image-turbo (Ollama Image — Fast)" },
+    { id: "x/flux2-klein", label: "x/flux2-klein (Ollama FLUX.2 Klein)" }
+  ]
+};
+
+if (INIT_CFG.lang === "pt") {
+  document.getElementById("txtTitle").textContent = "📓 Orca Discbound Notebook Studio — Configurações";
+  document.getElementById("secAi").textContent = "🤖 Motor de Capas com IA (Modelos Reais de Imagem)";
+  document.getElementById("lblProv").textContent = "Provedor de IA Ativo:";
+  document.getElementById("lblModel").textContent = "Modelo Principal do Provedor:";
+  document.getElementById("lblCfAcct").textContent = "Account ID da Cloudflare:";
+  document.getElementById("lblKey").textContent = "Chave de API / Token do Provedor:";
+  document.getElementById("vaultHint").textContent = "Cofre Multi-IA ativo: Pollinations funciona grátis sem chave (ou use chave grátis de enter.pollinations.ai); Cloudflare Workers AI oferece ~200 imagens FLUX.1 grátis/dia sem cartão!";
+  document.getElementById("lblCustom").textContent = "Modelo customizado (opcional — sobrescreve a lista):";
+  document.getElementById("secExp").textContent = "📁 Pastas de Exportação & Capas IA";
+  document.getElementById("lblExpMode").textContent = "Modo de Exportação Padrão:";
+  document.getElementById("lblExpDir").textContent = "Pasta de Exportação (.3MF/.STL):";
+  document.getElementById("lblAiSaveDir").textContent = "Pasta para Salvar Capas IA (opcional — salva cada capa gerada em PNG):";
+  document.getElementById("btnPickAiDir").textContent = "📁 Usar Pasta Padrão";
+  document.getElementById("btnSaveCfg").textContent = "💾 Salvar Configurações";
+}
+
+const elProv = document.getElementById("cfgProvider");
+const elModel = document.getElementById("cfgModel");
+const elCustom = document.getElementById("cfgCustomModel");
+const elCfAcct = document.getElementById("cfgCfAcct");
+const elKey = document.getElementById("cfgKey");
+const elKeySt = document.getElementById("keyState");
+const elOUrl = document.getElementById("cfgOllamaUrl");
+const elExpMode = document.getElementById("cfgExportMode");
+const elExpDir = document.getElementById("cfgExportDir");
+const elAiSaveDir = document.getElementById("cfgAiSaveDir");
+const elMsg = document.getElementById("cfgMsg");
+
+const pendingKeys = { pollinations: "", cloudflare: "", huggingface: "", gemini: "", openai: "" };
+let prevProvider = INIT_CFG.ai_provider || "pollinations";
+
+function populateModels(pv, selectedId) {
+  elModel.innerHTML = "";
+  const list = MODEL_CATALOG[pv] || [];
+  list.forEach(m => {
+    const o = document.createElement("option");
+    o.value = m.id; o.textContent = m.label;
+    elModel.appendChild(o);
+  });
+  if (selectedId && list.some(m => m.id === selectedId)) elModel.value = selectedId;
+  else if (list.length) elModel.value = list[0].id;
+}
+
+function syncUI(keepModel) {
+  const pv = elProv.value || "pollinations";
+  const isO = pv === "ollama_image";
+  document.getElementById("rowCfAcct").style.display = (pv === "cloudflare") ? "block" : "none";
+  document.getElementById("rowKey").style.display = isO ? "none" : "block";
+  document.getElementById("rowOllama").style.display = isO ? "block" : "none";
+  document.getElementById("rowExpDir").style.display = (elExpMode.value === "custom_dir") ? "block" : "none";
+  populateModels(pv, keepModel ? elModel.value : (pv === INIT_CFG.ai_provider ? INIT_CFG.ai_model : ""));
+  const placeholders = {
+    pollinations: INIT_CFG.lang === "pt"
+      ? "Opcional — deixe vazio para usar grátis sem chave (ou cole chave enter.pollinations.ai)"
+      : "Optional — leave blank for instant free mode (or paste enter.pollinations.ai key)",
+    cloudflare: "Workers AI API Token (dash.cloudflare.com → Workers AI → Use REST API)",
+    huggingface: "hf_... (requires HF PRO or Inference Credits)",
+    gemini: "AIza... (Google AI Studio key with billing enabled)",
+    openai: "sk-... (OpenAI API key)"
+  };
+  elKey.value = pendingKeys[pv] || "";
+  const hasSaved = Boolean(INIT_CFG.has_keys && INIT_CFG.has_keys[pv]);
+  if (hasSaved && !elKey.value) {
+    elKeySt.textContent = INIT_CFG.lang === "pt" ? "(salva ✓ — deixe vazio para manter)" : "(saved ✓ — leave blank to keep)";
+    elKey.placeholder = "•••••••••••• (saved)";
+  } else if (pv === "pollinations" && !elKey.value) {
+    elKeySt.textContent = INIT_CFG.lang === "pt" ? "(opcional — grátis sem chave ✓)" : "(optional — works free without key ✓)";
+    elKey.placeholder = placeholders.pollinations;
+  } else {
+    elKeySt.textContent = "";
+    elKey.placeholder = placeholders[pv] || "Paste API key";
+  }
+}
+
+elProv.value = INIT_CFG.ai_provider || "pollinations";
+elCustom.value = INIT_CFG.ai_custom_model || "";
+elCfAcct.value = INIT_CFG.cloudflare_account_id || "";
+elOUrl.value = INIT_CFG.ollama_url || "http://127.0.0.1:11434";
+elExpMode.value = INIT_CFG.export_mode || "download";
+elExpDir.value = INIT_CFG.custom_export_dir || "";
+elAiSaveDir.value = INIT_CFG.ai_save_dir || "";
+syncUI(false);
+
+elProv.addEventListener("change", () => {
+  if (prevProvider in pendingKeys && elKey.value.trim()) pendingKeys[prevProvider] = elKey.value.trim();
+  prevProvider = elProv.value;
+  syncUI(false);
+});
+elExpMode.addEventListener("change", () => {
+  document.getElementById("rowExpDir").style.display = (elExpMode.value === "custom_dir") ? "block" : "none";
+});
+document.getElementById("btnToggleKey").addEventListener("click", () => {
+  elKey.type = elKey.type === "password" ? "text" : "password";
+});
+
+function postCfg(obj) {
+  const s = JSON.stringify(obj);
+  if (window.orca && typeof window.orca.postMessage === "function") window.orca.postMessage(s);
+  else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") window.chrome.webview.postMessage(s);
+}
+
+function buildPayload() {
+  const pv = elProv.value || "pollinations";
+  if (pv in pendingKeys && elKey.value.trim()) pendingKeys[pv] = elKey.value.trim();
+  const resolveKey = k => pendingKeys[k] ? pendingKeys[k] : (INIT_CFG.has_keys && INIT_CFG.has_keys[k] ? "__KEEP__" : "");
+  return {
+    ai_provider: pv,
+    ai_model: elModel.value || "",
+    ai_custom_model: elCustom.value.trim(),
+    cloudflare_account_id: elCfAcct.value.trim(),
+    key_pollinations: resolveKey("pollinations"),
+    key_cloudflare: resolveKey("cloudflare"),
+    key_huggingface: resolveKey("huggingface"),
+    key_gemini: resolveKey("gemini"),
+    key_openai: resolveKey("openai"),
+    ollama_url: elOUrl.value.trim() || "http://127.0.0.1:11434",
+    export_mode: elExpMode.value || "download",
+    custom_export_dir: elExpDir.value.trim(),
+    ai_save_dir: elAiSaveDir.value.trim(),
+    updated_at: Date.now()
+  };
+}
+
+document.getElementById("btnSaveCfg").addEventListener("click", () => {
+  const payload = buildPayload();
+  if (window.orca && typeof window.orca.saveConfig === "function") {
+    try { window.orca.saveConfig(payload); } catch (_) {}
+  }
+  postCfg(Object.assign({ action: "save_config", source: "config_ui" }, payload));
+  ["pollinations", "cloudflare", "huggingface", "gemini", "openai"].forEach(k => {
+    if (pendingKeys[k]) {
+      INIT_CFG.has_keys[k] = true;
+      pendingKeys[k] = "";
+    }
+  });
+  elKey.value = "";
+  syncUI(true);
+  elMsg.className = "msg ok";
+  elMsg.textContent = INIT_CFG.lang === "pt"
+    ? "✅ Configurações salvas no Cofre Multi-IA! Volte para a aba ✨ AI para gerar capas reais."
+    : "✅ Settings saved to Multi-AI Vault! Switch to the ✨ AI tab to generate real cover art.";
+});
+
+document.getElementById("btnPickExpDir").addEventListener("click", () => {
+  postCfg({ action: "pick_folder", target: "export_dir", initial_dir: elExpDir.value.trim() });
+});
+document.getElementById("btnPickAiDir").addEventListener("click", () => {
+  postCfg({ action: "pick_folder", target: "ai_save_dir", initial_dir: elAiSaveDir.value.trim() });
+});
+document.getElementById("btnDetectOllama").addEventListener("click", () => {
+  elMsg.className = "msg warn";
+  elMsg.textContent = "⏳ Checking local Ollama server...";
+  postCfg({ action: "ollama_list_models", ollama_url: elOUrl.value.trim() || "http://127.0.0.1:11434" });
+});
+
+window.__onHostMessage = function(raw) {
+  let msg = raw;
+  try { if (typeof raw === "string") msg = JSON.parse(raw); } catch (_) { return; }
+  if (msg && msg.type === "folder_picked") {
+    const d = msg.data || {};
+    if (d.path) {
+      if (d.target === "ai_save_dir") elAiSaveDir.value = d.path;
+      else if (d.target === "export_dir") elExpDir.value = d.path;
+      elMsg.className = "msg ok";
+      elMsg.textContent = (INIT_CFG.lang === "pt" ? "📁 Pasta selecionada: " : "📁 Folder selected: ") + d.path;
+    }
+    return;
+  }
+  if (msg && msg.type === "ollama_models_result") {
+    const d = msg.data || {};
+    if (d.ok && Array.isArray(d.models) && d.models.length) {
+      MODEL_CATALOG.ollama_image = d.models.map(m => ({ id: m, label: m + " (Local Ollama)" }));
+      if (elProv.value === "ollama_image") populateModels("ollama_image", d.models[0]);
+      elMsg.className = "msg ok";
+      elMsg.textContent = "✅ Found " + d.models.length + " local model(s): " + d.models.slice(0, 4).join(", ");
+    } else {
+      elMsg.className = "msg warn";
+      elMsg.textContent = "⚠️ " + (d.error || "No local Ollama models found. Run 'ollama serve' first.");
+    }
+  }
+};
+window.__orca_on_message = window.__onHostMessage;
+</script>
+</body>
+</html>"""
+
+
+def _dispatch_message(msg: Any, post: Any = None, cap: Any = None) -> Dict[str, Any]:
     data = json.loads(msg) if isinstance(msg, str) else (msg or {})
     act = str(data.get("action") or "")
     params = dict(data.get("params") or {})
@@ -4690,20 +6953,26 @@ def _dispatch_message(msg: Any, post: Any = None) -> Dict[str, Any]:
         sfonts = _list_system_fonts()
         if sfonts:
             _emit({"type": "system_fonts", "fonts": sfonts})
-        res = _ENGINE.generate(params, for_export=False)
+        with _ENGINE_LOCK:
+            res = _ENGINE.generate(params, for_export=False)
         return _emit({"type": "preview_result", "data": res})
 
     if act == "preview":
-        res = _ENGINE.generate(params, for_export=False)
+        with _ENGINE_LOCK:
+            res = _ENGINE.generate(params, for_export=False)
         return _emit({"type": "preview_result", "data": res})
 
     if act == "export":
         fmt = str(data.get("format") or "3mf").lower()
         is_ft = bool(data.get("is_fittest", False))
-        res = _ENGINE.generate(params, for_export=True)
+        with _ENGINE_LOCK:
+            res = _ENGINE.generate(params, for_export=True)
         saved_path = ""
         export_mode = str(data.get("export_mode") or "download").strip().lower()
-        custom_dir = str(data.get("custom_export_dir") or "").strip()
+        cfg_exp = DiscboundConfigStore.load(cap)
+        if export_mode != "custom_dir" and cfg_exp.get("export_mode") == "custom_dir":
+            export_mode = "custom_dir"
+        custom_dir = str(data.get("custom_export_dir") or cfg_exp.get("custom_export_dir") or "").strip()
         if export_mode == "custom_dir" and custom_dir and isinstance(res, dict) and res.get("ok"):
             b64_key = "b64_stl" if fmt == "stl" else ("b64_svg" if fmt == "svg" else "b64_3mf")
             b64_val = res.get(b64_key) or ""
@@ -4725,6 +6994,104 @@ def _dispatch_message(msg: Any, post: Any = None) -> Dict[str, Any]:
                 except Exception:
                     saved_path = ""
         return _emit({"type": "export_result", "format": fmt, "is_fittest": is_ft, "saved_path": saved_path, "data": res})
+
+    if act == "get_ai_config":
+        return _emit({"type": "ai_config_result", "data": DiscboundConfigStore.public_summary()})
+
+    if act == "save_config" or data.get("type") == "save_config":
+        DiscboundConfigStore.save(data, cap=cap)
+        summary = DiscboundConfigStore.public_summary()
+        if _DOCK_HANDLE is not None and hasattr(_DOCK_HANDLE, "post"):
+            try:
+                _DOCK_HANDLE.post(json.dumps({"type": "ai_config_result", "data": summary}))
+            except Exception:
+                pass
+        return _emit({"type": "ai_config_result", "data": summary})
+
+    if act == "ollama_list_models":
+        o_url = str(data.get("ollama_url") or DiscboundConfigStore.load(cap).get("ollama_url") or "http://127.0.0.1:11434")
+        _ensure_ai_network_permission(o_url)
+        def _run_ollama_list() -> None:
+            try:
+                res = _ollama_list_local_models(o_url)
+            except Exception as exc:
+                res = {"ok": False, "models": [], "error": str(exc)}
+            _emit({"type": "ollama_models_result", "data": res})
+        try:
+            import threading
+            threading.Thread(target=_run_ollama_list, daemon=True).start()
+            return {"ok": True, "async": True}
+        except Exception:
+            _run_ollama_list()
+            return {"ok": True}
+
+    if act == "pick_folder":
+        target = str(data.get("target") or "ai_save_dir")
+        home = os.path.expanduser("~")
+        if target == "ai_save_dir":
+            base_dir = os.path.join(home, "Pictures") if os.path.isdir(os.path.join(home, "Pictures")) else home
+            chosen = os.path.join(base_dir, "OrcaDiscbound_AI_Covers")
+        else:
+            base_dir = os.path.join(home, "Documents") if os.path.isdir(os.path.join(home, "Documents")) else home
+            chosen = os.path.join(base_dir, "OrcaDiscbound_Exports")
+        try:
+            os.makedirs(chosen, exist_ok=True)
+        except Exception:
+            pass
+        return _emit({"type": "folder_picked", "data": {"target": target, "path": chosen}})
+
+    if act == "ai_generate_cover":
+        cfg_now = DiscboundConfigStore.load(cap)
+        merged_req = {
+            "provider": str(data.get("provider") or cfg_now.get("ai_provider") or "pollinations"),
+            "api_key": str(data.get("api_key") or DiscboundConfigStore.active_key(cfg_now) or ""),
+            "cloudflare_account_id": str(data.get("cloudflare_account_id") or cfg_now.get("cloudflare_account_id") or ""),
+            "model": str(data.get("model") or DiscboundConfigStore.active_model(cfg_now) or ""),
+            "ollama_url": str(data.get("ollama_url") or cfg_now.get("ollama_url") or "http://127.0.0.1:11434"),
+            "prompt": str(data.get("prompt") or ""),
+        }
+        o_url = merged_req["ollama_url"]
+        prov = merged_req["provider"].strip().lower()
+        _ensure_ai_network_permission(o_url if prov.startswith("ollama") else "")
+        ai_save_dir = str(data.get("ai_save_dir") or cfg_now.get("ai_save_dir") or "").strip()
+        def _run_ai_gen() -> None:
+            try:
+                res = _ai_generate_cover(merged_req)
+                if isinstance(res, dict) and res.get("ok") and res.get("data_url") and ai_save_dir:
+                    try:
+                        os.makedirs(ai_save_dir, exist_ok=True)
+                        durl = str(res["data_url"])
+                        if "," in durl:
+                            hdr, b64_body = durl.split(",", 1)
+                            raw_img = base64.b64decode(b64_body)
+                            ts = time.strftime("%Y%m%d_%H%M%S")
+                            pv_slug = re.sub(r"[^a-z0-9]+", "_", str(merged_req.get("provider") or "ai").lower()).strip("_") or "ai"
+                            out_name = f"ai_cover_{ts}_{pv_slug}.png"
+                            out_path = os.path.join(ai_save_dir, out_name)
+                            if Image is not None:
+                                Image.open(io.BytesIO(raw_img)).convert("RGBA").save(out_path, format="PNG")
+                            else:
+                                ext = "jpg" if "jpeg" in hdr.lower() else ("webp" if "webp" in hdr.lower() else "png")
+                                out_name = f"ai_cover_{ts}_{pv_slug}.{ext}"
+                                out_path = os.path.join(ai_save_dir, out_name)
+                                with open(out_path, "wb") as _f:
+                                    _f.write(raw_img)
+                            res["saved_path"] = out_path
+                            res["saved_filename"] = out_name
+                            base_note = str(res.get("note") or "Generated!").rstrip()
+                            res["note"] = f"{base_note} · 💾 Saved: {out_name}"
+                    except Exception:
+                        pass
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+            _emit({"type": "ai_cover_result", "data": res})
+        try:
+            import threading
+            threading.Thread(target=_run_ai_gen, daemon=True).start()
+            return {"ok": True, "async": True}
+        except Exception:
+            _run_ai_gen()
+            return {"ok": True}
 
     return {"ok": False, "error": f"Unknown action: {act}"}
 
@@ -4786,34 +7153,76 @@ _PluginBase = getattr(orca, "base", object) if orca else object
 
 
 class DiscboundPageCapability(_PagesBase):
+    def __init__(self) -> None:
+        try:
+            super().__init__()
+        except Exception:
+            pass
+        DiscboundConfigStore.register(self)
+
     def get_name(self) -> str:
         return PLUGIN_NAME
 
     def has_config_ui(self) -> bool:
-        return False
+        return True
+
+    def get_config_ui(self) -> str:
+        return build_config_ui_html(self)
+
+    def get_default_config(self) -> Dict[str, Any]:
+        return DiscboundConfigStore.default_config_dict()
+
+    def on_load(self) -> None:
+        DiscboundConfigStore.load(self)
 
     def get_ui(self) -> str:
+        DiscboundConfigStore.load(self)
         return get_html()
 
     def get_html(self) -> str:
+        DiscboundConfigStore.load(self)
         return get_html()
 
     def on_message(self, raw: Any) -> None:
         post_fn = (lambda m: self.post_message(m if isinstance(m, str) else json.dumps(m))) if hasattr(self, "post_message") else (lambda _m: None)
-        _dispatch_message(raw, post_fn)
+        _dispatch_message(raw, post_fn, cap=self)
 
 
 class DiscboundScriptCapability(_ScriptBase):
+    def __init__(self) -> None:
+        try:
+            super().__init__()
+        except Exception:
+            pass
+        DiscboundConfigStore.register(self)
+
     def get_name(self) -> str:
         return PLUGIN_NAME
 
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return build_config_ui_html(self)
+
+    def get_default_config(self) -> Dict[str, Any]:
+        return DiscboundConfigStore.default_config_dict()
+
+    def on_load(self) -> None:
+        DiscboundConfigStore.load(self)
+
     def on_unload(self) -> None:
         _close_dock()
+
+    def on_message(self, raw: Any) -> None:
+        post_fn = (lambda m: self.post_message(m if isinstance(m, str) else json.dumps(m))) if hasattr(self, "post_message") else (lambda _m: None)
+        _dispatch_message(raw, post_fn, cap=self)
 
     def execute(self) -> Any:
         if not orca:
             run_self_tests()
             return None
+        DiscboundConfigStore.load(self)
         _open_or_show_dock()
         return orca.ExecutionResult.success(f"{PLUGIN_NAME} v{PLUGIN_VERSION} ready.")
 
@@ -4822,6 +7231,14 @@ if orca and hasattr(orca, "plugin"):
     @orca.plugin
     class OrcaDiscboundNotebookStudioPlugin(_PluginBase):
         def register_capabilities(self) -> None:
+            if hasattr(orca, "request_permissions"):
+                try:
+                    orca.request_permissions(
+                        network_http=list(_AI_DEFAULT_HOSTS),
+                        threading=True,
+                    )
+                except Exception:
+                    pass
             orca.register_capability(DiscboundScriptCapability)
             orca.register_capability(DiscboundPageCapability)
 

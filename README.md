@@ -1,23 +1,75 @@
-# Orca Discbound Notebook Studio (v2.1.0)
+# Orca Discbound Notebook Studio v2.2.0
 
-**Image-to-3D Notebook Cover & Custom Binding Studio** for **OrcaSlicer 2.5+** — 100% offline, wheel-only, watertight (`0 open edges`), and printer-preserving.
+Turn any idea, client logo, or AI prompt into a ready-to-sell 3D-printed notebook in 60 seconds — complete with 4-color AMS covers, curved names, matching discs, Wire-O, or Spiral bindings, and 0 open edges.
 
-## Key Features
+![Orca Discbound Notebook Studio v2.2.0 Hero](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner1.png)
 
-- **Image-to-3D Studio (Up to 16 Colors):** Upload any PNG/JPG/WebP, drag & zoom directly on the cover with live binding-hole overlay, auto-trim borders, clip artwork inside **6 Medallion Frames** (*Full Cover, Circular Medallion, Oval Cameo, Arch Window, Rounded Polaroid, Heart Frame*) with optional raised border, and edit every detected color (remap filament, hide, set base, or set **individual 3D relief height `0.4–1.6 mm`** per color!).
-- **Interactive 2D Cover Editor:** Click any title or free sticker/icon on the 2D cover to **drag (X/Y)**, **resize** (corner handle), **rotate (`-180°..+180°`)**, change color, duplicate, or delete (`🗑️` / `Delete`).
-- **Custom Asset Uploads (with 1-Click Remove):** Upload your own **`.TTF`/`.OTF` fonts** (including cursive & accented fonts) and **PNG/JPG/SVG icons** for both free stickers/scatter elements and dual-sided custom discs.
-- **5 Binding Systems:** Discbound (Mushroom Slots), Wire-O 2:1, Wire-O 3:1, Spiral 4:1, and 6-Ring Binder (A5/A6).
-- **5 3D Print Techniques + Spine Snap-Fit Safe Zone:** Face-Down Flush (AMS/CFS), Smart Outline 3D Relief, 3D Tactile Embossed, Debossed/Engraved, and Single-Extruder Layer Swap (with `M600` Z-height schedule), plus automatic **Spine Snap-Fit Safe Zone** so embossed covers snap smoothly onto discs without cracking.
-- **Curved / Arched & Vertical Text:** Straight, **curved (`-180°..+180°`)**, or **vertical 90°** along the spine, with auto-halo.
-- **Background Textures & Modular Scatter:** Optional Grid, Stripes, Polka Dots, or Diagonal Grid overlays + 9 scatter element families + custom icon scatter.
-- **Custom Dual-Sided & Rainbow Discs:** 18–45 mm binding discs in classic cutouts, **2-color dual-sided flush inlays** (*Spiral, Celestial Stars, Heart, Custom Icon*), and **Pastel Rainbow** multi-color sets.
-- **Complete Exports & QA:** Live technical QA banner, **100% printer-preserving `.3MF`**, watertight **`.STL`**, vector **`.SVG`**, 1-click **Fit Test**, optional **Custom Export Folder**, and **7-language UI** (`EN / PT / ES / DE / FR / ZH / JA`).
+## Why Makers & Print Shops Love This Plugin
 
-## Installation
+If you have ever tried to make a personalized notebook cover in CAD, you know the pain: tracing artwork by hand, fighting non-manifold SVG extrusions, lining up disc or Wire-O holes that never quite match real paper refills, and spending 2 hours per custom order.
 
-Install directly from **Orca Cloud** inside OrcaSlicer 2.5+, or place `orca_discbound_notebook_studio_any.py` in your OrcaSlicer plugins folder.
+**Orca Discbound Notebook Studio** removes every bit of that friction. Open it inside OrcaSlicer, type an AI prompt or drop a client's PNG, pick a font from your PC, match the discs to the artwork, and export a watertight, multi-color `.3MF` ready to slice on the first click.
+
+![Turn $2 of PLA Into $25–$45 Personalized Stationery](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner4.png)
+
+### Built to Put Real Money in Your Pocket
+Personalized stationery sells 12 months a year — back-to-school planners, teacher gifts, recipe binders, sketchbook covers, wedding guestbooks, and branded corporate notebooks.
+
+- **High Margin, Low Filament:** A full A5 or Medium discbound cover + matching 3D discs uses roughly **\$2–\$3 of PLA** and routinely sells for **\$25–\$45** personalized on Etsy, Instagram, local craft fairs, or B2B gift orders.
+- **60-Second Personalization:** Search **every font installed on your computer** (no 250-font limit!) or drop any `.TTF`/`.OTF`, curve the customer's name with automatic **Auto-Halo**, and adjust placement live on the 2D canvas.
+- **Batch Cover Production (`1× / 2× / 4×`):** Fill your build plate in one click with up to 4 independent multi-color cover assemblies + matching discs in a single `.3MF`.
+- **2-Piece Support-Free Snap Discs:** Print flat, two-tone snap-together discs with zero overhang sagging, zero supports to peel, and tunable snap tolerance.
+- **1-Click Fit Test:** Print a 5-minute 2-slot + 1-disc tolerance coupon before committing to a full build plate — zero wasted filament.
 
 ---
 
-If this plugin saves you time or helps your 3D printing projects, you can support SevenLabs 3D on Ko-fi: [https://ko-fi.com/sevenlabs3d](https://ko-fi.com/sevenlabs3d)
+## Built-In Multi-AI Cover Studio (6 AI Providers — Including Free!)
+
+No graphic designer? No Illustrator subscription? Just describe what your customer wants and let the built-in **✨ AI Cover Studio** generate clean, flat, 3D-printable artwork in seconds.
+
+![Built-In Multi-AI Cover Studio](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner2.png)
+
+- **6 Real Image AI Providers in One Native Key Vault:**
+  - **Cloudflare Workers AI (`FLUX.1-schnell`) — Recommended Free Default:** ~170–230 free high-res covers per day (10,000 Neurons/day free tier, no credit card required).
+  - **Pollinations.ai** (`gen.pollinations.ai` with API key)
+  - **Google Gemini Image**
+  - **OpenAI Image**
+  - **Hugging Face** (`FLUX.1-schnell` / `FLUX.1-dev`)
+  - **Local Ollama / Image API** (100% private local generation)
+- **Tuned Specifically for 3D Printing:** Switch between **`🎨 4-Color AMS Flat`** and **`⚫ 2-Color B&W`** presets — zero muddy gradients, zero fake 3D book mockups, and a **`✏️ Custom Prompt (Freeform)`** mode when you want full creative control.
+- **Never Lose a Great Cover:** Configure an **AI Covers Auto-Save Folder** in OrcaSlicer's Plugin Settings (or click **`💾 PNG`** anytime) to keep every generated cover in high resolution.
+
+---
+
+## Drop Any Image. Match Any Refill Paper.
+
+Whether your customer sends a floral illustration, a pet portrait, or a company logo, the upgraded **340px High-Res Vectorizer** with interior-pixel K-means and 3×3 despeckling turns it into crisp, printable multi-color layers (up to **16 filament colors**).
+
+![Image to 3D and 5 Binding Systems](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner3.png)
+
+- **5 Binding Systems + Custom Pitch:** Discbound (`25.4 mm` 1" universal + **Custom Pitch `5–32 mm`**), Wire-O 2:1, Wire-O 3:1, Spiral 4:1 & 6 mm, and 6-Ring Binder.
+- **Real Paper Overhang Presets:** Includes **ISO A5+ (`158×226 mm`)** and **ISO A6+ (`115×164 mm`)** with true `+5 mm` protective overhang, plus Medium, Letter, Half-Letter, Happy Planner, and Top-Bound A6/A7 notepads.
+- **Left, Right & Top Binding Edges:** Effortlessly build standard notebooks, left-handed / RTL journals, or top-bound pocket notepads.
+- **Elastic Closure Slots:** Add classic Moleskine-style back-cover or dual-cover elastic band slots (`5–16 mm`).
+- **Thin-Line Fix (`< 0.4 mm`):** Fine strokes and delicate details are automatically detected and thickened so your `0.4 mm` nozzle never skips a line.
+
+---
+
+## Engineered for OrcaSlicer 2.5+ (Zero Headaches)
+
+![Clean Meshes and Printer-Preserving .3MF](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner5.png)
+
+- **0 Open Edges Guaranteed:** Every cover, hole, text inlay, and 2-piece disc is built with watertight Manifold3D booleans and verified live before you export.
+- **100% Printer-Preserving `.3MF`:** Exports clean multi-color assemblies without ever overwriting your OrcaSlicer printer, bed, or filament profiles.
+- **5 Print Techniques:** Face-Down Flush (glass-smooth PEI finish for AMS/CFS/MMU), Smart Outline 3D Relief, Tactile Embossed, Debossed, and Single-Extruder Layer Swap (with exact layer-height swap guide).
+- **Direct `#HEX` Disc Color Matching:** Paste any `#HEX` color from your cover's detected palette straight into your Disc Color and Dual-Sided Inlay Color.
+- **Full 7-Language Interface:** English, Português, Español, Deutsch, Français, 中文, and 日本語 — with Light & Dark themes and optional custom export folder.
+
+---
+
+## Support SevenLabs 3D
+
+If **Orca Discbound Notebook Studio** saves you hours in CAD or helps you sell custom 3D-printed notebooks, consider supporting ongoing free updates:
+
+[![Support SevenLabs 3D on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/sevenlabs3d)
+
