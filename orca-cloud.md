@@ -1,14 +1,18 @@
 Turn any idea, client logo, or AI prompt into a ready-to-sell 3D-printed notebook in 60 seconds — complete with 4-color AMS covers, curved names, matching discs, Wire-O, or Spiral bindings, and 0 open edges.
 
-![Orca Discbound Notebook Studio v2.2.0 Hero](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner1.png)
+## What's New in v2.3 — Peek-Through Cutout Covers & Auto-Bridges
+
+- **Smart Auto-Bridges for Any Font or AI Art:** Cut out dates (`2027`), names, or AI illustrations without losing the centers of `0`, `A`, `O`, `B`, or `D` — automatic stencil bridges (`1.2–4.0 mm`) keep every island locked to the cover frame.
+- **Per-Element Cutout Mode:** Cut out **Everything**, **Text Only** (solid pattern/art), or **Pattern/Art Only** (with a solid pad for raised cover text).
+- **5 Parametric Gradient Cutout Patterns + Direction Control:** Triangle Gradient, Hexagon Gradient, Diamond Gradient, Halftone Dots Gradient, and Faceted Geo Lattice with **Left-to-Right**, **Top-to-Bottom**, **Diagonal**, and **Radial** gradient directions.
+- **Metallic Foil & First-Page Backing Preview:** Preview **Metallic Gold Foil**, **Rose Gold**, **Pink Heart Plaid**, **Holographic**, **Kraft**, **Ivory**, or custom `#HEX` sheets shining through your cutouts in both 2D and 3D Assembled Notebook views (100% visual-only — your `.3MF` stays pure printable geometry).
+- **1-Click Cutout Recipes:** Try **2027 Cutout** (white cover + elastic slots + pink plaid) or **Gold Geo Cutout** (navy cover + gold foil) in a single click.
 
 ## Why Makers & Print Shops Love This Plugin
 
 If you have ever tried to make a personalized notebook cover in CAD, you know the pain: tracing artwork by hand, fighting non-manifold SVG extrusions, lining up disc or Wire-O holes that never quite match real paper refills, and spending 2 hours per custom order.
 
 **Orca Discbound Notebook Studio** removes every bit of that friction. Open it inside OrcaSlicer, type an AI prompt or drop a client's PNG, pick a font from your PC, match the discs to the artwork, and export a watertight, multi-color `.3MF` ready to slice on the first click.
-
-![Turn $2 of PLA Into $25–$45 Personalized Stationery](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner4.png)
 
 ### Built to Put Real Money in Your Pocket
 Personalized stationery sells 12 months a year — back-to-school planners, teacher gifts, recipe binders, sketchbook covers, wedding guestbooks, and branded corporate notebooks.
@@ -24,8 +28,6 @@ Personalized stationery sells 12 months a year — back-to-school planners, teac
 ## Built-In Multi-AI Cover Studio (6 AI Providers — Including Free!)
 
 No graphic designer? No Illustrator subscription? Just describe what your customer wants and let the built-in **✨ AI Cover Studio** generate clean, flat, 3D-printable artwork in seconds.
-
-![Built-In Multi-AI Cover Studio](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner2.png)
 
 - **6 Real Image AI Providers in One Native Key Vault:**
   - **Cloudflare Workers AI (`FLUX.1-schnell`) — Recommended Free Default:** ~170–230 free high-res covers per day (10,000 Neurons/day free tier, no credit card required).
@@ -43,8 +45,6 @@ No graphic designer? No Illustrator subscription? Just describe what your custom
 
 Whether your customer sends a floral illustration, a pet portrait, or a company logo, the upgraded **340px High-Res Vectorizer** with interior-pixel K-means and 3×3 despeckling turns it into crisp, printable multi-color layers (up to **16 filament colors**).
 
-![Image to 3D and 5 Binding Systems](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner3.png)
-
 - **5 Binding Systems + Custom Pitch:** Discbound (`25.4 mm` 1" universal + **Custom Pitch `5–32 mm`**), Wire-O 2:1, Wire-O 3:1, Spiral 4:1 & 6 mm, and 6-Ring Binder.
 - **Real Paper Overhang Presets:** Includes **ISO A5+ (`158×226 mm`)** and **ISO A6+ (`115×164 mm`)** with true `+5 mm` protective overhang, plus Medium, Letter, Half-Letter, Happy Planner, and Top-Bound A6/A7 notepads.
 - **Left, Right & Top Binding Edges:** Effortlessly build standard notebooks, left-handed / RTL journals, or top-bound pocket notepads.
@@ -54,8 +54,6 @@ Whether your customer sends a floral illustration, a pet portrait, or a company 
 ---
 
 ## Engineered for OrcaSlicer 2.5+ (Zero Headaches)
-
-![Clean Meshes and Printer-Preserving .3MF](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner5.png)
 
 - **0 Open Edges Guaranteed:** Every cover, hole, text inlay, and 2-piece disc is built with watertight Manifold3D booleans and verified live before you export.
 - **100% Printer-Preserving `.3MF`:** Exports clean multi-color assemblies without ever overwriting your OrcaSlicer printer, bed, or filament profiles.
@@ -69,4 +67,4 @@ Whether your customer sends a floral illustration, a pet portrait, or a company 
 
 If **Orca Discbound Notebook Studio** saves you hours in CAD or helps you sell custom 3D-printed notebooks, consider supporting ongoing free updates:
 
-[![Support SevenLabs 3D on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/sevenlabs3d)
+[](https://ko-fi.com/sevenlabs3d)

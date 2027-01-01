@@ -11,12 +11,12 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Orca Discbound Notebook Studio"
-# version = "2.2.0"
+# version = "2.3.0"
 # author = "sevenlabs3d"
 # description = "Image-to-3D Notebook Cover & Custom Binding Studio: 5 binding systems (Discs, Wire-O 2:1/3:1, Spiral 4:1, 6-Ring Binder), up to 16-color vectorization with interactive drag/zoom & palette editor, 5 print modes (Face-Down AMS, 3D Embossed, Smart Outline Relief, Debossed, Single-Extruder Layer Swap), curved text, dual-sided custom discs, and printer-preserving 3MF/STL/SVG export."
 # ///
 """
-Orca Discbound Notebook Studio v2.2.0 — by SevenLabs 3D (@sevenlabs3d)
+Orca Discbound Notebook Studio v2.3.0 — by SevenLabs 3D (@sevenlabs3d)
 100% Offline, Wheel-Only, Watertight (0 Open Edges), Printer-Preserving 3MF/STL/SVG.
 """
 
@@ -51,6 +51,7 @@ from shapely.geometry import (
     box as _shp_box,
 )
 from shapely.ops import unary_union as _shp_unary_union
+from shapely.ops import nearest_points as _shp_nearest_points
 from shapely.prepared import prep as _shp_prep
 
 try:
@@ -66,7 +67,7 @@ except Exception:
     _RecordingPen = None
 
 PLUGIN_NAME = "Orca Discbound Notebook Studio"
-PLUGIN_VERSION = "2.2.0"
+PLUGIN_VERSION = "2.3.0"
 PLUGIN_AUTHOR = "sevenlabs3d"
 
 # ---------------------------------------------------------------------------
@@ -118,6 +119,10 @@ PATTERNS = [
     {"id": "polka", "en": "Classic Polka Dots", "pt": "Poá Clássico"},
     {"id": "minimal", "en": "Executive Minimal", "pt": "Minimalista Executivo"},
     {"id": "tri_gradient", "en": "Triangle Cutout Gradient", "pt": "Triângulos em Degradê (Vazado)"},
+    {"id": "hex_gradient", "en": "Hexagon Cutout Gradient", "pt": "Hexágonos em Degradê (Vazado)"},
+    {"id": "diamond_gradient", "en": "Diamond Cutout Gradient", "pt": "Diamantes em Degradê (Vazado)"},
+    {"id": "halftone_gradient", "en": "Halftone Dots Gradient", "pt": "Pontos Halftone em Degradê (Vazado)"},
+    {"id": "geo_lattice", "en": "Faceted Geo Lattice (Cutout)", "pt": "Malha Geométrica Vazada"},
     {"id": "floral_bold", "en": "Bold Botanical Silhouette", "pt": "Floral Botânico Bold"},
     {"id": "math_chalk", "en": "Math & Geometry Study", "pt": "Fórmulas & Geometria"},
 ]
@@ -695,7 +700,7 @@ def _make_heart(cx: float, cy: float, size: float) -> _ShpPolygon:
     return _ShpPolygon([(cx + float(x) * sc, cy + float(y) * sc) for x, y in zip(xs, ys)]).buffer(0)
 
 
-def _build_pattern_layers(pattern_id: str, w: float, h: float) -> List[Optional[Any]]:
+def _build_pattern_layers(pattern_id: str, w: float, h: float, grad_dir: str = "ltr") -> List[Optional[Any]]:
     c1, c2, c3 = [], [], []
     if pattern_id == "botanical":
         spots = [
@@ -759,25 +764,128 @@ def _build_pattern_layers(pattern_id: str, w: float, h: float) -> List[Optional[
                 x += step
             y += step * 0.92
             row += 1
-    elif pattern_id == "tri_gradient":
-        step = 13.5
-        cols_n = int((w - 28.0) // step)
-        rows_n = int((h - 24.0) // step)
-        x0 = -w * 0.5 + 18.0
-        y0 = -((rows_n - 1) * step) * 0.5
-        for ci in range(max(1, cols_n)):
-            frac = ci / max(1, cols_n - 1)
-            r_tri = 2.0 + frac * 4.4
-            cx = x0 + ci * step
-            for ri in range(max(1, rows_n)):
+    elif pattern_id in ("tri_gradient", "hex_gradient", "diamond_gradient", "halftone_gradient", "geo_lattice"):
+        def _grad_frac(ci: int, ri: int, cn: int, rn: int) -> float:
+            fx = ci / max(1, cn - 1)
+            fy = 1.0 - (ri / max(1, rn - 1))  # top=0 -> bottom=1
+            if grad_dir == "ttb":
+                return fy
+            if grad_dir == "diag":
+                return 0.5 * (fx + fy)
+            if grad_dir == "radial":
+                dx = (fx - 0.5) * 2.0
+                dy = (fy - 0.5) * 2.0
+                return min(1.0, math.hypot(dx, dy) / 1.35)
+            return fx  # default "ltr"
+
+        if pattern_id == "tri_gradient":
+            step = 13.5
+            cols_n = max(3, int((w - 28.0) // step))
+            rows_n = max(4, int((h - 24.0) // step))
+            x0 = -w * 0.5 + 18.0
+            y0 = -((rows_n - 1) * step) * 0.5
+            for ci in range(cols_n):
+                cx = x0 + ci * step
+                for ri in range(rows_n):
+                    cy = y0 + ri * step
+                    frac = _grad_frac(ci, ri, cols_n, rows_n)
+                    r_tri = 2.0 + frac * 4.6
+                    ang0 = 90.0 if ((ci + ri) % 2 == 0) else -90.0
+                    pts = [
+                        (cx + math.cos(math.radians(ang0 + k * 120.0)) * r_tri,
+                         cy + math.sin(math.radians(ang0 + k * 120.0)) * r_tri)
+                        for k in range(3)
+                    ]
+                    c1.append(_ShpPolygon(pts))
+        elif pattern_id == "hex_gradient":
+            step_x = 14.5
+            step_y = step_x * 0.866
+            cols_n = max(3, int((w - 28.0) // step_x))
+            rows_n = max(4, int((h - 24.0) // step_y))
+            x0 = -w * 0.5 + 18.0
+            y0 = -((rows_n - 1) * step_y) * 0.5
+            for ri in range(rows_n):
+                cy = y0 + ri * step_y
+                x_off = (step_x * 0.5) if (ri % 2 == 1) else 0.0
+                for ci in range(cols_n):
+                    cx = x0 + ci * step_x + x_off
+                    if cx > w * 0.5 - 10.0:
+                        continue
+                    frac = _grad_frac(ci, ri, cols_n, rows_n)
+                    r_hex = 2.1 + frac * 4.3
+                    pts = [
+                        (cx + math.cos(math.radians(30.0 + k * 60.0)) * r_hex,
+                         cy + math.sin(math.radians(30.0 + k * 60.0)) * r_hex)
+                        for k in range(6)
+                    ]
+                    c1.append(_ShpPolygon(pts))
+        elif pattern_id == "diamond_gradient":
+            step = 13.8
+            cols_n = max(3, int((w - 28.0) // step))
+            rows_n = max(4, int((h - 24.0) // step))
+            x0 = -w * 0.5 + 18.0
+            y0 = -((rows_n - 1) * step) * 0.5
+            for ci in range(cols_n):
+                cx = x0 + ci * step
+                for ri in range(rows_n):
+                    cy = y0 + ri * step
+                    frac = _grad_frac(ci, ri, cols_n, rows_n)
+                    r_d = 1.9 + frac * 4.4
+                    pts = [(cx, cy + r_d * 1.15), (cx + r_d * 0.88, cy), (cx, cy - r_d * 1.15), (cx - r_d * 0.88, cy)]
+                    c1.append(_ShpPolygon(pts))
+        elif pattern_id == "halftone_gradient":
+            step = 12.6
+            cols_n = max(3, int((w - 28.0) // step))
+            rows_n = max(4, int((h - 24.0) // step))
+            x0 = -w * 0.5 + 18.0
+            y0 = -((rows_n - 1) * step) * 0.5
+            for ri in range(rows_n):
                 cy = y0 + ri * step
-                ang0 = 90.0 if ((ci + ri) % 2 == 0) else -90.0
-                pts = [
-                    (cx + math.cos(math.radians(ang0 + k * 120.0)) * r_tri,
-                     cy + math.sin(math.radians(ang0 + k * 120.0)) * r_tri)
-                    for k in range(3)
-                ]
-                c1.append(_ShpPolygon(pts))
+                x_off = (step * 0.5) if (ri % 2 == 1) else 0.0
+                for ci in range(cols_n):
+                    cx = x0 + ci * step + x_off
+                    if cx > w * 0.5 - 10.0:
+                        continue
+                    frac = _grad_frac(ci, ri, cols_n, rows_n)
+                    r_dot = 1.4 + frac * 3.8
+                    c1.append(_ShpPoint(cx, cy).buffer(r_dot, quad_segs=12))
+        elif pattern_id == "geo_lattice":
+            # Organic jittered faceted diamond/triangle stained-glass cutouts with guaranteed solid strut walls
+            step = 18.0
+            usable_w = max(40.0, w - 34.0)
+            usable_h = max(60.0, h - 26.0)
+            cols_n = max(3, int(round(usable_w / step)))
+            rows_n = max(4, int(round(usable_h / step)))
+            step_x = usable_w / cols_n
+            step_y = usable_h / rows_n
+            x0 = -usable_w * 0.5 + step_x * 0.5 + 5.0
+            y0 = -usable_h * 0.5 + step_y * 0.5
+            pts_grid = []
+            for ri in range(rows_n + 1):
+                row_pts = []
+                for ci in range(cols_n + 1):
+                    bx = x0 + (ci - 0.5) * step_x
+                    by = y0 + (ri - 0.5) * step_y
+                    if 0 < ci < cols_n and 0 < ri < rows_n:
+                        ang = math.sin(ci * 12.9898 + ri * 78.233) * 43758.5453
+                        jx = ((ang - math.floor(ang)) - 0.5) * step_x * 0.42
+                        ang2 = math.sin(ci * 39.346 + ri * 11.135) * 43758.5453
+                        jy = ((ang2 - math.floor(ang2)) - 0.5) * step_y * 0.42
+                        bx += jx
+                        by += jy
+                    row_pts.append((bx, by))
+                pts_grid.append(row_pts)
+            for ri in range(rows_n):
+                for ci in range(cols_n):
+                    p00 = pts_grid[ri][ci]
+                    p10 = pts_grid[ri][ci + 1]
+                    p11 = pts_grid[ri + 1][ci + 1]
+                    p01 = pts_grid[ri + 1][ci]
+                    tris = [(p00, p10, p11), (p00, p11, p01)] if ((ci + ri) % 2 == 0) else [(p00, p10, p01), (p10, p11, p01)]
+                    for tri in tris:
+                        tp = _ShpPolygon(tri).buffer(-1.35, join_style=2)
+                        if tp is not None and not tp.is_empty and tp.area > 6.0:
+                            c1.append(tp)
     elif pattern_id == "floral_bold":
         cols_x = [-w * 0.28, 0.0, w * 0.28]
         for idx_c, sx in enumerate(cols_x):
@@ -825,6 +933,92 @@ def _make_scalloped_poly(base_poly: _ShpPolygon, n_bumps: int = 26) -> _ShpPolyg
         bumps.append(_ShpPoint(pt.x, pt.y).buffer(r_bump, quad_segs=10))
     return _shp_unary_union(bumps).buffer(0)
 
+
+
+def _auto_bridge_cutout_cover(
+    cover_base: _ShpPolygon,
+    safe_cut: Any,
+    bridge_w: float = 1.8,
+    enabled: bool = True,
+) -> Tuple[Any, int, int]:
+    """Punch safe_cut through cover_base and automatically bridge any disconnected floating islands
+    (such as the centers of 0, A, O, B, D, R, 8, 9 or interior shapes of AI artwork) back to the
+    main cover frame using shortest-distance Shapely bridges.
+    Returns (punched_poly, bridges_added, remaining_islands).
+    """
+    if safe_cut is None or safe_cut.is_empty:
+        return cover_base, 0, 0
+    punched = cover_base.difference(safe_cut).buffer(0)
+    if punched is None or punched.is_empty:
+        return cover_base, 0, 0
+
+    def _extract_polys(g: Any) -> List[_ShpPolygon]:
+        if g is None or g.is_empty:
+            return []
+        gt = getattr(g, "geom_type", "")
+        if gt == "Polygon":
+            return [g] if g.area > 0.25 else []
+        if gt in ("MultiPolygon", "GeometryCollection"):
+            out: List[_ShpPolygon] = []
+            for sub in g.geoms:
+                out.extend(_extract_polys(sub))
+            return out
+        return []
+
+    polys = _extract_polys(punched)
+    if len(polys) <= 1:
+        return punched, 0, 0
+    if not enabled:
+        return punched, 0, len(polys) - 1
+
+    bw = float(np.clip(bridge_w, 1.0, 4.5))
+    polys.sort(key=lambda p: p.area, reverse=True)
+    main_poly = polys[0]
+    islands = polys[1:]
+    bridges: List[Any] = []
+    # Iteratively bridge each island to the growing connected cover body
+    connected = main_poly
+    remaining = list(islands)
+    for _pass in range(len(islands) + 2):
+        if not remaining:
+            break
+        # Find the island closest to the already-connected cover body
+        best_idx = 0
+        best_dist = 1e9
+        best_pts = None
+        for idx, isl in enumerate(remaining):
+            p1, p2 = _shp_nearest_points(connected, isl)
+            d = p1.distance(p2)
+            if d < best_dist:
+                best_dist = d
+                best_idx = idx
+                best_pts = (p1, p2)
+        isl = remaining.pop(best_idx)
+        if best_pts is not None:
+            p1, p2 = best_pts
+            dx = p2.x - p1.x
+            dy = p2.y - p1.y
+            dist = math.hypot(dx, dy)
+            if dist > 1e-4:
+                ux, uy = dx / dist, dy / dist
+                # Extend slightly into both sides so the bridge welds cleanly without micro-gaps
+                ext = min(1.0, bw * 0.45)
+                seg = _ShpLineString([
+                    (p1.x - ux * ext, p1.y - uy * ext),
+                    (p2.x + ux * ext, p2.y + uy * ext),
+                ])
+                br = seg.buffer(bw * 0.5, cap_style=2, join_style=2).intersection(cover_base).buffer(0)
+                if br is not None and not br.is_empty:
+                    bridges.append(br)
+                    connected = _shp_unary_union([connected, isl, br]).buffer(0)
+                    continue
+        connected = _shp_unary_union([connected, isl]).buffer(0)
+
+    if bridges:
+        punched = _shp_unary_union([punched] + bridges).intersection(cover_base).buffer(0)
+    final_polys = _extract_polys(punched)
+    rem_islands = max(0, len(final_polys) - 1)
+    return punched, len(bridges), rem_islands
 
 def _build_art_frame_poly(frame_id: str, w: float, h: float, spine_margin: float, binding_edge: str = "left") -> Optional[Any]:
     if not frame_id or frame_id == "full":
@@ -1776,6 +1970,9 @@ def _render_cover_preview_png(
     cover_style: str = "facedown",
     disc_rainbow: bool = False,
     binding_edge: str = "left",
+    cutout_cover_poly: Optional[Any] = None,
+    backing_preview: str = "gold",
+    backing_hex: str = "#eab308",
 ) -> str:
     """Render a crisp, Retina-sharp vector SVG studio notebook mockup (data:image/svg+xml)."""
     pw, ph = 360.0, 440.0
@@ -1942,6 +2139,22 @@ def _render_cover_preview_png(
                         f'rx="{rh * 0.48:.2f}" fill="url(#wg0)" stroke="{c_lo}" stroke-width="0.4"/>'
                     )
 
+    render_cov_path = cov_path
+    backing_layer_svg = ""
+    if cover_style == "cutout" and cutout_cover_poly is not None and not cutout_cover_poly.is_empty:
+        render_cov_path = _geom_to_svg_path_tx(cutout_cover_poly, x0, y0, sc) or cov_path
+        bp_map = {
+            "gold": "url(#backGold)",
+            "rosegold": "url(#backRoseGold)",
+            "holo": "url(#backHolo)",
+            "plaid_pink": "url(#backPlaidPink)",
+            "kraft": "#c8a27a",
+            "ivory": "#f6f2e8",
+            "custom": backing_hex or "#eab308",
+        }
+        bfill = bp_map.get(backing_preview, "url(#backGold)")
+        if backing_preview != "none":
+            backing_layer_svg = f'<path d="{cov_path}" fill="{bfill}" fill-rule="evenodd"/>'
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(pw)} {int(ph)}" width="{int(pw)}" height="{int(ph)}">'
         f'<defs>'
@@ -1967,18 +2180,37 @@ def _render_cover_preview_png(
         f'<stop offset="42%" stop-color="#ffffff" stop-opacity="0.02"/>'
         f'<stop offset="100%" stop-color="#000000" stop-opacity="0.14"/>'
         f'</linearGradient>'
+        f'<linearGradient id="backGold" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#fef08a"/><stop offset="35%" stop-color="#eab308"/>'
+        f'<stop offset="70%" stop-color="#facc15"/><stop offset="100%" stop-color="#a16207"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="backRoseGold" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#fecdd3"/><stop offset="45%" stop-color="#e5989b"/>'
+        f'<stop offset="100%" stop-color="#b56576"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="backHolo" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#67e8f9"/><stop offset="33%" stop-color="#c084fc"/>'
+        f'<stop offset="66%" stop-color="#f472b6"/><stop offset="100%" stop-color="#fde047"/>'
+        f'</linearGradient>'
+        f'<pattern id="backPlaidPink" width="18" height="18" patternUnits="userSpaceOnUse">'
+        f'<rect width="18" height="18" fill="#fce7f3"/>'
+        f'<rect x="0" y="0" width="9" height="18" fill="#f9a8d4" opacity="0.38"/>'
+        f'<rect x="0" y="0" width="18" height="9" fill="#f472b6" opacity="0.28"/>'
+        f'<circle cx="9" cy="9" r="1.7" fill="#db2777" opacity="0.55"/>'
+        f'</pattern>'
         f'<clipPath id="covClip"><path d="{cov_path}" fill-rule="evenodd"/></clipPath>'
         f'{"".join(ring_defs)}'
         f'</defs>'
         f'<g filter="url(#covShadow)">'
         f'<path d="{page_path}" fill="url(#pageGrad)" stroke="#cfc7b8" stroke-width="0.7"/>'
         f'{"".join(page_lines)}'
-        f'<path d="{cov_path}" fill="{base_hex}" fill-rule="evenodd"/>'
+        f'{backing_layer_svg}'
+        f'<path d="{render_cov_path}" fill="{base_hex}" fill-rule="evenodd"/>'
         f'<g clip-path="url(#covClip)">'
         f'{"".join(art_svgs)}'
         f'<rect x="0" y="0" width="{int(pw)}" height="{int(ph)}" fill="url(#covSheen)" pointer-events="none"/>'
         f'</g>'
-        f'<path d="{cov_path}" fill="none" fill-rule="evenodd" stroke="rgba(255,255,255,0.22)" stroke-width="0.75"/>'
+        f'<path d="{render_cov_path}" fill="none" fill-rule="evenodd" stroke="rgba(255,255,255,0.22)" stroke-width="0.75"/>'
         f'</g>'
         f'<g>{"".join(ring_svgs)}</g>'
         f'</svg>'
@@ -2071,6 +2303,16 @@ class DiscboundEngine:
         elastic_slots = str(params.get("elastic_slots") or "none")
         elastic_width_mm = float(np.clip(params.get("elastic_width_mm", 9.0), 5.0, 16.0))
         line_thicken_mm = float(np.clip(params.get("line_thicken_mm", 0.0), 0.0, 0.5))
+        cutout_auto_bridge = bool(params.get("cutout_auto_bridge", True))
+        cutout_bridge_w = float(np.clip(params.get("cutout_bridge_w", 1.8), 1.0, 4.5))
+        cutout_target = str(params.get("cutout_target") or "all")
+        if cutout_target not in ("all", "text_only", "art_only"):
+            cutout_target = "all"
+        cutout_grad_dir = str(params.get("cutout_grad_dir") or "ltr")
+        if cutout_grad_dir not in ("ltr", "ttb", "diag", "radial"):
+            cutout_grad_dir = "ltr"
+        backing_preview = str(params.get("backing_preview") or "gold")
+        backing_hex = str(params.get("backing_hex") or "#eab308")
         inc_front = bool(params.get("inc_front", True))
         inc_back = bool(params.get("inc_back", False))
         inc_discs = bool(params.get("inc_discs", binding_type == "discs"))
@@ -2147,7 +2389,7 @@ class DiscboundEngine:
                 # Inside medallion, add the image background as a crisp medallion backdrop!
                 raw_layers.append((frame_poly.intersection(art_clip).buffer(0), det_bg, max(0.3, relief_mm * 0.5)))
         elif art_mode == "pattern":
-            pat_polys = _build_pattern_layers(pattern_id, cover_w, cover_h)
+            pat_polys = _build_pattern_layers(pattern_id, cover_w, cover_h, grad_dir=cutout_grad_dir)
             for g, hx in zip(pat_polys, [c1_hex, c2_hex, c3_hex]):
                 if g is not None and not g.is_empty:
                     raw_layers.append((g.intersection(layer_clip).buffer(0), hx, None))
@@ -2281,6 +2523,10 @@ class DiscboundEngine:
         gap = 12.0
         inlay_d = 0.6
 
+        cutout_bridges = 0
+        cutout_islands = 0
+        cutout_preview_poly = None
+        cutout_preview_solid = None
         if inc_front:
             all_art_union = _shp_unary_union([g for g, _, _, _ in clean_art]).buffer(0) if clean_art else None
 
@@ -2339,12 +2585,38 @@ class DiscboundEngine:
                     cover_w * 0.5 - 6.0, cover_h * 0.5 - 6.0,
                     max(2.0, corner_r - 3.0),
                 )
-                safe_cut = all_art_union.intersection(inner_window).intersection(art_clip).buffer(0)
-                punched_cut = cover_base.difference(safe_cut).buffer(0)
-                if punched_cut.is_empty:
-                    punched_cut = cover_base
+                if cutout_target == "text_only":
+                    cut_items = [item for item in clean_art if bool(item[2])]
+                    solid_items = [item for item in clean_art if not bool(item[2])]
+                elif cutout_target == "art_only":
+                    cut_items = [item for item in clean_art if not bool(item[2])]
+                    solid_items = [item for item in clean_art if bool(item[2])]
+                else:
+                    cut_items = list(clean_art)
+                    solid_items = []
+                # Fallback if chosen subset is empty (e.g. text_only with no text)
+                if not cut_items:
+                    cut_items = list(clean_art)
+                    solid_items = []
+
+                cut_union = _shp_unary_union([g for g, _, _, _ in cut_items]).buffer(0)
+                # Keep a solid landing pad under solid text when art_only is cut out
+                if solid_items and cutout_target == "art_only":
+                    solid_pad = _shp_unary_union([g for g, _, _, _ in solid_items]).buffer(2.2, join_style=2)
+                    cut_union = cut_union.difference(solid_pad).buffer(0)
+                safe_cut = cut_union.intersection(inner_window).intersection(art_clip).buffer(0)
+                punched_cut, cutout_bridges, cutout_islands = _auto_bridge_cutout_cover(
+                    cover_base, safe_cut, bridge_w=cutout_bridge_w, enabled=cutout_auto_bridge
+                )
+                cutout_preview_poly = punched_cut
+                cutout_preview_solid = solid_items
                 vb, tb = _extrude_poly_2d(punched_cut, 0.0, cover_th)
                 objects.append({"name": "FrontCover_Cutout", "v": vb, "t": tb, "color": base_hex})
+                for idx_a, (ag, ahx, _, cz) in enumerate(solid_items):
+                    ag_s = ag.intersection(punched_cut).buffer(0)
+                    if ag_s is not None and not ag_s.is_empty and ag_s.area > 0.25:
+                        va, ta = _extrude_poly_2d(ag_s, cover_th, cover_th + (cz if cz is not None else relief_mm))
+                        objects.append({"name": f"FrontCover_CutoutAccent{idx_a+1}", "v": va, "t": ta, "color": ahx})
 
             else:
                 # Tactile Embossed Relief (Face-Up) or Solid cover
@@ -2533,6 +2805,18 @@ class DiscboundEngine:
             paper_poly = _rounded_rect(-cover_w * 0.5 + 5.5, -cover_h * 0.5 + 2.2, cover_w * 0.5 - 2.2, cover_h * 0.5 - 2.2, max(2.0, corner_r - 2.0))
         v_ap, t_ap = _extrude_poly_2d(paper_poly, cover_th + 0.2, cover_th + paper_h + 0.2)
         asm_objs.append({"name": "Asm_PaperBlock", "v": v_ap, "t": t_ap, "color": "#f6f2e8"})
+        if cover_style == "cutout" and backing_preview != "none":
+            bcol_3d = {
+                "gold": "#eab308",
+                "rosegold": "#e5989b",
+                "holo": "#a78bfa",
+                "plaid_pink": "#f472b6",
+                "kraft": "#c8a27a",
+                "ivory": "#f6f2e8",
+                "custom": backing_hex or "#eab308",
+            }.get(backing_preview, "#eab308")
+            v_bs, t_bs = _extrude_poly_2d(paper_poly, cover_th + paper_h + 0.12, cover_th + paper_h + 0.36)
+            asm_objs.append({"name": "Asm_BackingFoil", "v": v_bs, "t": t_bs, "color": bcol_3d})
         # 3) Front cover (always right-side up, art facing +Z!)
         fc_asm_src = [o for o in objects if o["name"].startswith("FrontCover_") and not o["name"].startswith("FrontCover_Copy")]
         if fc_asm_src:
@@ -2591,10 +2875,14 @@ class DiscboundEngine:
         ]
 
         # Crisp vector SVG 2D studio notebook mockup
+        preview_art = cutout_preview_solid if (cover_style == "cutout" and cutout_preview_solid is not None) else ([] if cover_style == "cutout" else clean_art)
         preview_png = _render_cover_preview_png(
-            cover_base, base_hex, clean_art, cover_w, cover_h,
+            cover_base, base_hex, preview_art, cover_w, cover_h,
             binding_type, hole_ys, disc_dia, disc_hex, show_binding_rings=True,
             cover_style=cover_style, disc_rainbow=disc_rainbow, binding_edge=binding_edge,
+            cutout_cover_poly=cutout_preview_poly,
+            backing_preview=backing_preview,
+            backing_hex=backing_hex,
         )
 
         out: Dict[str, Any] = {
@@ -2616,6 +2904,8 @@ class DiscboundEngine:
                 "fits_bed": bool(fits_bed),
                 "thin_line_pct": thin_line_pct,
                 "thin_line_warning": thin_line_warning,
+                "cutout_bridges": int(cutout_bridges),
+                "cutout_islands": int(cutout_islands),
             },
             "meta": {
                 "cover_w": cover_w,
@@ -2764,7 +3054,7 @@ def build_ui_html() -> str:
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>Orca Discbound Notebook Studio v2.2.0</title>
+<title>Orca Discbound Notebook Studio v2.3.0</title>
 <style>
 :root, [data-theme="light"] {
   color-scheme: light;
@@ -2943,7 +3233,7 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
   <div class="topbar">
     <div class="brand">
       <span>📓 Orca Discbound Notebook Studio</span>
-      <span class="badge">v2.2.0</span>
+      <span class="badge">v2.3.0</span>
     </div>
     <div class="top-actions">
       <button class="btn sm" id="btnUndo" title="Undo">↩</button>
@@ -3041,7 +3331,8 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
             <button class="chip" data-recipe="celestial">🌙 Celestial</button>
             <button class="chip" data-recipe="bauhaus">🎨 Bauhaus</button>
             <button class="chip" data-recipe="polka">🟣 Polka</button>
-            <button class="chip" data-recipe="tri_cutout">🔺 Cutout</button>
+            <button class="chip" data-recipe="cutout_2027">✂️ 2027 Cutout</button>
+            <button class="chip" data-recipe="tri_cutout">🔺 Gold Geo Cutout</button>
             <button class="chip" data-recipe="floral_bold">🌿 Bold Floral</button>
             <button class="chip" data-recipe="math_chalk">📐 Math Study</button>
           </div>
@@ -3149,6 +3440,51 @@ input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border)
           <label class="lbl"><span data-i18n="lbl_relief">Relief / Step Height</span>: <span id="valRelief">0.60 mm</span></label>
           <input type="range" id="rngRelief" min="0.2" max="1.6" step="0.2" value="0.6"/>
           <label class="chk" style="margin-top:5px"><input type="checkbox" id="chkSpineSafe" checked/><span data-i18n="chk_spinesafe">Spine Snap-Fit Safe Zone (easy disc snap)</span></label>
+        </div>
+        <div id="cutoutWrap" style="display:none;margin-top:6px;padding:7px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);">
+          <label class="chk"><input type="checkbox" id="chkCutBridge" checked/><span data-i18n="chk_cut_bridge">Smart Auto-Bridges (keeps 0/A/O islands attached)</span></label>
+          <div style="margin-top:5px">
+            <label class="lbl"><span data-i18n="lbl_bridge_w">Bridge Width</span>: <span id="valBridgeW">1.8 mm</span></label>
+            <input type="range" id="rngBridgeW" min="1.2" max="4.0" step="0.2" value="1.8"/>
+          </div>
+          <div class="row" style="margin-top:5px;gap:6px">
+            <div style="flex:1">
+              <label class="lbl" data-i18n="lbl_cut_target">Cutout Mode (Hole)</label>
+              <select id="selCutTarget">
+                <option value="all" data-i18n="opt_cut_all">All (Art + Text)</option>
+                <option value="text_only" data-i18n="opt_cut_text">Text Only (Solid Art)</option>
+                <option value="art_only" data-i18n="opt_cut_art">Pattern/Art Only (Solid Text)</option>
+              </select>
+            </div>
+            <div style="flex:1">
+              <label class="lbl" data-i18n="lbl_grad_dir">Gradient Direction</label>
+              <select id="selGradDir">
+                <option value="ltr" data-i18n="opt_gd_ltr">Left → Right</option>
+                <option value="ttb" data-i18n="opt_gd_ttb">Top → Bottom</option>
+                <option value="diag" data-i18n="opt_gd_diag">Diagonal</option>
+                <option value="radial" data-i18n="opt_gd_rad">Radial Center</option>
+              </select>
+            </div>
+          </div>
+          <div class="row" style="margin-top:5px;gap:6px;align-items:flex-end">
+            <div style="flex:1">
+              <label class="lbl" data-i18n="lbl_backing">Backing Sheet Preview (Visual Only)</label>
+              <select id="selBacking">
+                <option value="gold" data-i18n="opt_bk_gold">Metallic Gold Foil</option>
+                <option value="rosegold" data-i18n="opt_bk_rose">Metallic Rose Gold</option>
+                <option value="plaid_pink" data-i18n="opt_bk_plaid">Pink Heart Plaid</option>
+                <option value="holo" data-i18n="opt_bk_holo">Holographic Iridescent</option>
+                <option value="kraft" data-i18n="opt_bk_kraft">Kraft Paper</option>
+                <option value="ivory" data-i18n="opt_bk_ivory">Ivory Paper</option>
+                <option value="custom" data-i18n="opt_bk_custom">Custom Color</option>
+                <option value="none" data-i18n="opt_bk_none">Transparent (None)</option>
+              </select>
+            </div>
+            <div id="backingHexWrap" style="display:none;width:44px">
+              <input type="color" id="colBacking" value="#eab308" style="width:100%;height:28px;padding:1px;border-radius:5px"/>
+            </div>
+          </div>
+          <div id="cutoutQaHint" style="margin-top:5px;font-size:10.5px;color:var(--muted);"></div>
         </div>
         <div style="margin-top:5px">
           <label class="lbl"><span data-i18n="lbl_thicken">Thicken Thin Lines (&lt;0.4mm fix)</span>: <span id="valThicken">+0.00 mm</span></label>
@@ -4044,10 +4380,176 @@ const I18N = {
   }
 };
 
+
+const I18N_V230 = {
+  en: {
+    chk_cut_bridge: "Smart Auto-Bridges (keeps 0/A/O islands attached)",
+    lbl_bridge_w: "Bridge Width",
+    lbl_cut_target: "Cutout Mode (Hole)",
+    opt_cut_all: "All (Art + Text)",
+    opt_cut_text: "Text Only (Solid Art)",
+    opt_cut_art: "Pattern/Art Only (Solid Text)",
+    lbl_grad_dir: "Gradient Direction",
+    opt_gd_ltr: "Left → Right",
+    opt_gd_ttb: "Top → Bottom",
+    opt_gd_diag: "Diagonal",
+    opt_gd_rad: "Radial Center",
+    lbl_backing: "Backing Sheet Preview (Visual Only)",
+    opt_bk_gold: "Metallic Gold Foil",
+    opt_bk_rose: "Metallic Rose Gold",
+    opt_bk_plaid: "Pink Heart Plaid",
+    opt_bk_holo: "Holographic Iridescent",
+    opt_bk_kraft: "Kraft Paper",
+    opt_bk_ivory: "Ivory Paper",
+    opt_bk_custom: "Custom Color",
+    opt_bk_none: "Transparent (None)",
+    cut_qa_ok: "Bridges added: {b} · Floating islands: {i}"
+  },
+  pt: {
+    chk_cut_bridge: "Auto-Pontes Inteligentes (segura miolo de 0/A/O)",
+    lbl_bridge_w: "Largura da Ponte",
+    lbl_cut_target: "Modo Vazado (Buraco)",
+    opt_cut_all: "Tudo (Arte + Texto)",
+    opt_cut_text: "Só Texto (Arte Sólida)",
+    opt_cut_art: "Só Padrão/Arte (Texto Sólido)",
+    lbl_grad_dir: "Direção do Degradê",
+    opt_gd_ltr: "Esquerda → Direita",
+    opt_gd_ttb: "Topo → Base",
+    opt_gd_diag: "Diagonal",
+    opt_gd_rad: "Radial Central",
+    lbl_backing: "Preview da Folha de Fundo (Visual)",
+    opt_bk_gold: "Folha Dourada Metalizada",
+    opt_bk_rose: "Folha Rose Gold",
+    opt_bk_plaid: "Xadrez Rosa com Corações",
+    opt_bk_holo: "Holográfico Furta-Cor",
+    opt_bk_kraft: "Papel Kraft",
+    opt_bk_ivory: "Papel Marfim",
+    opt_bk_custom: "Cor Personalizada",
+    opt_bk_none: "Transparente (Nenhum)",
+    cut_qa_ok: "Pontes criadas: {b} · Ilhas soltas: {i}"
+  },
+  es: {
+    chk_cut_bridge: "Auto-Puentes Inteligentes (sujeta islas 0/A/O)",
+    lbl_bridge_w: "Ancho del Puente",
+    lbl_cut_target: "Modo Calado (Hueco)",
+    opt_cut_all: "Todo (Arte + Texto)",
+    opt_cut_text: "Solo Texto (Arte Sólido)",
+    opt_cut_art: "Solo Patrón/Arte (Texto Sólido)",
+    lbl_grad_dir: "Dirección del Degradado",
+    opt_gd_ltr: "Izquierda → Derecha",
+    opt_gd_ttb: "Arriba → Abajo",
+    opt_gd_diag: "Diagonal",
+    opt_gd_rad: "Radial Central",
+    lbl_backing: "Vista Previa Hoja Trasera (Visual)",
+    opt_bk_gold: "Foil Dorado Metálico",
+    opt_bk_rose: "Foil Oro Rosa",
+    opt_bk_plaid: "Cuadros Rosa con Corazones",
+    opt_bk_holo: "Holográfico Iridiscente",
+    opt_bk_kraft: "Papel Kraft",
+    opt_bk_ivory: "Papel Marfil",
+    opt_bk_custom: "Color Personalizado",
+    opt_bk_none: "Transparente (Ninguno)",
+    cut_qa_ok: "Puentes añadidos: {b} · Islas sueltas: {i}"
+  },
+  de: {
+    chk_cut_bridge: "Smart Auto-Stege (hält 0/A/O-Inseln fest)",
+    lbl_bridge_w: "Stegbreite",
+    lbl_cut_target: "Aussparung (Ausschnitt)",
+    opt_cut_all: "Alles (Motiv + Text)",
+    opt_cut_text: "Nur Text (Motiv massiv)",
+    opt_cut_art: "Nur Muster/Motiv (Text massiv)",
+    lbl_grad_dir: "Verlaufsrichtung",
+    opt_gd_ltr: "Links → Rechts",
+    opt_gd_ttb: "Oben → Unten",
+    opt_gd_diag: "Diagonal",
+    opt_gd_rad: "Radial Mitte",
+    lbl_backing: "Deckblatt-Vorschau (Nur visuell)",
+    opt_bk_gold: "Metallische Goldfolie",
+    opt_bk_rose: "Metallisches Roségold",
+    opt_bk_plaid: "Rosa Herz-Karo",
+    opt_bk_holo: "Holografisch Schillernd",
+    opt_bk_kraft: "Kraftpapier",
+    opt_bk_ivory: "Elfenbeinpapier",
+    opt_bk_custom: "Eigene Farbe",
+    opt_bk_none: "Transparent (Keine)",
+    cut_qa_ok: "Stege: {b} · Lose Inseln: {i}"
+  },
+  fr: {
+    chk_cut_bridge: "Ponts Automatiques (maintient les îlots 0/A/O)",
+    lbl_bridge_w: "Largeur des Ponts",
+    lbl_cut_target: "Mode Ajouré (Découpe)",
+    opt_cut_all: "Tout (Motif + Texte)",
+    opt_cut_text: "Texte Seul (Motif plein)",
+    opt_cut_art: "Motif Seul (Texte plein)",
+    lbl_grad_dir: "Direction du Dégradé",
+    opt_gd_ltr: "Gauche → Droite",
+    opt_gd_ttb: "Haut → Bas",
+    opt_gd_diag: "Diagonale",
+    opt_gd_rad: "Radial Centre",
+    lbl_backing: "Aperçu Feuille de Fond (Visuel)",
+    opt_bk_gold: "Feuille Or Métallisé",
+    opt_bk_rose: "Or Rose Métallisé",
+    opt_bk_plaid: "Vichy Rose Cœurs",
+    opt_bk_holo: "Holographique Irisé",
+    opt_bk_kraft: "Papier Kraft",
+    opt_bk_ivory: "Papier Ivoire",
+    opt_bk_custom: "Couleur Personnalisée",
+    opt_bk_none: "Transparent (Aucun)",
+    cut_qa_ok: "Ponts ajoutés : {b} · Îlots libres : {i}"
+  },
+  zh: {
+    chk_cut_bridge: "智能自动连接桥（固定 0/A/O 孤岛）",
+    lbl_bridge_w: "连接桥宽度",
+    lbl_cut_target: "镂空对象",
+    opt_cut_all: "全部镂空（图案+文字）",
+    opt_cut_text: "仅镂空文字（保留图案）",
+    opt_cut_art: "仅镂空图案（保留文字）",
+    lbl_grad_dir: "渐变方向",
+    opt_gd_ltr: "从左到右",
+    opt_gd_ttb: "从上到下",
+    opt_gd_diag: "对角线",
+    opt_gd_rad: "中心放射",
+    lbl_backing: "底衬纸预览（仅视觉）",
+    opt_bk_gold: "金属金色箔纸",
+    opt_bk_rose: "金属玫瑰金",
+    opt_bk_plaid: "粉色爱心格子",
+    opt_bk_holo: "全息镭射",
+    opt_bk_kraft: "牛皮纸",
+    opt_bk_ivory: "象牙白纸",
+    opt_bk_custom: "自定义颜色",
+    opt_bk_none: "透明（无）",
+    cut_qa_ok: "已添加连接桥: {b} · 浮空孤岛: {i}"
+  },
+  ja: {
+    chk_cut_bridge: "自動ブリッジ（0/A/Oの浮きパーツを固定）",
+    lbl_bridge_w: "ブリッジ幅",
+    lbl_cut_target: "くり抜き対象",
+    opt_cut_all: "すべて（柄＋文字）",
+    opt_cut_text: "文字のみ（柄は立体）",
+    opt_cut_art: "柄のみ（文字は立体）",
+    lbl_grad_dir: "グラデーション方向",
+    opt_gd_ltr: "左 → 右",
+    opt_gd_ttb: "上 → 下",
+    opt_gd_diag: "斜め",
+    opt_gd_rad: "中央放射",
+    lbl_backing: "台紙プレビュー（見た目のみ）",
+    opt_bk_gold: "メタリックゴールド箔",
+    opt_bk_rose: "ローズゴールド箔",
+    opt_bk_plaid: "ピンクハートチェック",
+    opt_bk_holo: "ホログラム",
+    opt_bk_kraft: "クラフト紙",
+    opt_bk_ivory: "アイボリー紙",
+    opt_bk_custom: "カスタムカラー",
+    opt_bk_none: "透明（なし）",
+    cut_qa_ok: "ブリッジ数: {b} · 浮きパーツ: {i}"
+  }
+};
+Object.keys(I18N_V230).forEach(lg => { if (I18N[lg]) Object.assign(I18N[lg], I18N_V230[lg]); });
+
 let state = {
   lang: "en", preset: "ci_medio", cover_w: 190, cover_h: 255, binding_type: "discs", binding_edge: "left", cover_copies: 1,
   num_discs: 9, pitch: 25.4, custom_pitch: 12.7, elastic_slots: "none", elastic_width_mm: 9.0, corner_r: 8.0, cover_thickness: 1.8, slot_tolerance: 0.0, line_thicken_mm: 0.0,
-  cover_style: "facedown", relief_mm: 0.6, spine_safe_zone: true, art_mode: "pattern", pattern_id: "celestial", bg_texture: "none", bg_tex_hex: "#ffffff", scatter_type: "none", scatter_density: "medium", scatter_seed: 42, scatter_hex: "#ffffff", text_orient: "horizontal", disc_rainbow: false,
+  cover_style: "facedown", relief_mm: 0.6, cutout_auto_bridge: true, cutout_bridge_w: 1.8, cutout_target: "all", cutout_grad_dir: "diag", backing_preview: "gold", backing_hex: "#eab308", spine_safe_zone: true, art_mode: "pattern", pattern_id: "celestial", bg_texture: "none", bg_tex_hex: "#ffffff", scatter_type: "none", scatter_density: "medium", scatter_seed: 42, scatter_hex: "#ffffff", text_orient: "horizontal", disc_rainbow: false,
   cover_text: "PLANNER\n2027", font_style: "playful", text_halo: true,
   text_curve: 0, text_x_pct: 52, text_y_pct: 50, text_scale: 1.0, text_rot: 0, free_elements: [],
   base_hex: "#1e1b4b", c1_hex: "#a78bfa", c2_hex: "#fbbf24", c3_hex: "#f8fafc",
@@ -4310,7 +4812,17 @@ function syncUIToState() {
   document.getElementById("valTol").textContent = (state.slot_tolerance >= 0 ? "+" : "") + Number(state.slot_tolerance).toFixed(2) + " mm";
 
   document.getElementById("selCoverStyle").value = state.cover_style;
-  document.getElementById("reliefWrap").style.display = (state.cover_style === "facedown" || state.cover_style === "cutout") ? "none" : "block";
+  document.getElementById("reliefWrap").style.display = (state.cover_style === "facedown" || (state.cover_style === "cutout" && state.cutout_target === "all")) ? "none" : "block";
+  const cw = document.getElementById("cutoutWrap");
+  if (cw) cw.style.display = (state.cover_style === "cutout") ? "block" : "none";
+  const cb = document.getElementById("chkCutBridge"); if (cb) cb.checked = state.cutout_auto_bridge !== false;
+  const rbw = document.getElementById("rngBridgeW"); if (rbw) rbw.value = state.cutout_bridge_w || 1.8;
+  const vbw = document.getElementById("valBridgeW"); if (vbw) vbw.textContent = Number(state.cutout_bridge_w || 1.8).toFixed(1) + " mm";
+  const sct = document.getElementById("selCutTarget"); if (sct) sct.value = state.cutout_target || "all";
+  const sgd = document.getElementById("selGradDir"); if (sgd) sgd.value = state.cutout_grad_dir || "diag";
+  const sbk = document.getElementById("selBacking"); if (sbk) sbk.value = state.backing_preview || "gold";
+  const bhw = document.getElementById("backingHexWrap"); if (bhw) bhw.style.display = (state.backing_preview === "custom") ? "block" : "none";
+  const cbk = document.getElementById("colBacking"); if (cbk) cbk.value = state.backing_hex || "#eab308";
   const rth = document.getElementById("rngThicken");
   if (rth) rth.value = state.line_thicken_mm || 0;
   const vth = document.getElementById("valThicken");
@@ -4744,7 +5256,14 @@ window.__onHostMessage = function(raw) {
     lastTextBBox = m.text_bbox || null;
     const qaBarEl = document.getElementById("qaBar");
     let qaMsg = `✓ Passed all checks: ${qa.parts || 1} closed parts · 0 overlaps · ${qa.open_edges || 0} open edges · ${qa.holes_open || 0}/${qa.holes_total || 0} open holes`;
-    if (qa.thin_line_warning) {
+    const cqEl = document.getElementById("cutoutQaHint");
+      if (cqEl) {
+        if (state.cover_style === "cutout") {
+          const tpl = (I18N[state.lang] && I18N[state.lang].cut_qa_ok) || "Bridges added: {b} · Floating islands: {i}";
+          cqEl.textContent = tpl.replace("{b}", qa.cutout_bridges || 0).replace("{i}", qa.cutout_islands || 0);
+        } else { cqEl.textContent = ""; }
+      }
+      if (qa.thin_line_warning) {
       qaMsg += ` · ⚠️ ${qa.thin_line_pct || 0}% thin details (<0.38mm) — increase Thicken Lines`;
       if (qaBarEl) qaBarEl.classList.add("warn");
     } else if (qaBarEl) {
@@ -5056,7 +5575,24 @@ function init() {
   bind("inpDiscs", "num_discs", el => Number(el.value));
   bind("selPitch", "pitch", el => Number(el.value));
   bind("rngTol", "slot_tolerance", el => Number(el.value), "input");
-  bind("selCoverStyle", "cover_style", el => el.value);
+
+  ["chkCutBridge", "rngBridgeW", "selCutTarget", "selGradDir", "selBacking", "colBacking"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener(el.type === "range" || el.type === "color" ? "input" : "change", e => {
+      pushUndo();
+      if (id === "chkCutBridge") state.cutout_auto_bridge = e.target.checked;
+      else if (id === "rngBridgeW") { state.cutout_bridge_w = parseFloat(e.target.value); document.getElementById("valBridgeW").textContent = state.cutout_bridge_w.toFixed(1) + " mm"; }
+      else if (id === "selCutTarget") state.cutout_target = e.target.value;
+      else if (id === "selGradDir") state.cutout_grad_dir = e.target.value;
+      else if (id === "selBacking") state.backing_preview = e.target.value;
+      else if (id === "colBacking") state.backing_hex = e.target.value;
+      syncUIToState();
+      requestPreview();
+    });
+  });
+
+    bind("selCoverStyle", "cover_style", el => el.value);
   bind("rngRelief", "relief_mm", el => Number(el.value), "input");
   bind("selPattern", "pattern_id", el => el.value);
   bind("rngImgC", "img_colors", el => { state.palette_overrides = {}; state.palette_heights = {}; state.palette_hidden = []; state.base_color_idx = -1; return Number(el.value); });
@@ -5274,15 +5810,17 @@ function init() {
     celestial:     { art_mode: "pattern", pattern_id: "celestial", cover_style: "facedown", base_hex: "#1e1b4b", c1_hex: "#a78bfa", c2_hex: "#fbbf24", c3_hex: "#f8fafc", text_hex: "#fef08a", disc_hex: "#7c3aed", disc_style: "dual_celestial", cover_text: "PLANNER\n2027", text_curve: 0 },
     bauhaus:       { art_mode: "pattern", pattern_id: "bauhaus", cover_style: "embossed", base_hex: "#f8fafc", c1_hex: "#ef4444", c2_hex: "#eab308", c3_hex: "#2563eb", text_hex: "#0f172a", disc_hex: "#0f172a", cover_text: "STUDIO\nNOTES", text_curve: 0 },
     polka:         { art_mode: "pattern", pattern_id: "polka", cover_style: "facedown", base_hex: "#4c0519", c1_hex: "#f9a8d4", c2_hex: "#ffffff", c3_hex: "#be123c", text_hex: "#ffffff", disc_hex: "#f9a8d4", cover_text: "MY NOTES", text_curve: 0 },
-    tri_cutout:    { art_mode: "pattern", pattern_id: "tri_gradient", cover_style: "cutout", base_hex: "#0f172a", c1_hex: "#38bdf8", c2_hex: "#818cf8", c3_hex: "#f8fafc", text_hex: "#38bdf8", disc_hex: "#38bdf8", cover_text: "", text_curve: 0 },
+    cutout_2027:   { art_mode: "solid", pattern_id: "minimal", cover_style: "cutout", cutout_auto_bridge: true, cutout_bridge_w: 1.8, cutout_target: "all", backing_preview: "plaid_pink", elastic_slots: "both", base_hex: "#f8fafc", text_hex: "#db2777", disc_hex: "#f472b6", cover_text: "20\n27", font_style: "bold", text_scale: 1.45, text_halo: false, text_curve: 0 },
+    tri_cutout:    { art_mode: "pattern", pattern_id: "tri_gradient", cover_style: "cutout", cutout_auto_bridge: true, cutout_bridge_w: 1.8, cutout_target: "all", cutout_grad_dir: "diag", backing_preview: "gold", elastic_slots: "none", base_hex: "#0f172a", c1_hex: "#eab308", c2_hex: "#facc15", c3_hex: "#f8fafc", text_hex: "#eab308", disc_hex: "#eab308", cover_text: "", text_curve: 0 },
     floral_bold:   { art_mode: "pattern", pattern_id: "floral_bold", cover_style: "facedown", base_hex: "#ec4899", c1_hex: "#18181b", c2_hex: "#fef08a", c3_hex: "#ffffff", text_hex: "#ffffff", disc_hex: "#18181b", cover_text: "", text_curve: 0 },
     math_chalk:    { art_mode: "pattern", pattern_id: "math_chalk", cover_style: "facedown", base_hex: "#14532d", c1_hex: "#f8fafc", c2_hex: "#fde047", c3_hex: "#86efac", text_hex: "#f8fafc", disc_hex: "#15803d", cover_text: "MATH", text_curve: 0 }
   };
   document.querySelectorAll("#recipeChips .chip").forEach(btn => {
     btn.addEventListener("click", () => {
       pushUndo();
-      activeArtTab = "pattern";
-      Object.assign(state, RECIPES[btn.dataset.recipe] || {});
+      const recObj = RECIPES[btn.dataset.recipe] || {};
+      activeArtTab = recObj.art_mode || "pattern";
+      Object.assign(state, recObj);
       syncUIToState(); requestPreview();
     });
   });

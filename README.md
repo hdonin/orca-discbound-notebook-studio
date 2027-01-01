@@ -4,6 +4,15 @@ Turn any idea, client logo, or AI prompt into a ready-to-sell 3D-printed noteboo
 
 ![Orca Discbound Notebook Studio v2.2.0 Hero](https://raw.githubusercontent.com/hdonin/orca-discbound-notebook-studio/main/img/banner1.png)
 
+## New in v2.3 — Cutout Covers, Smart Auto-Bridges & Foil Backing Preview
+
+![Cutout Covers & Auto-Bridges](img/banner6_cutout_v230.jpg)
+
+- **Smart Auto-Bridges (`1.2–4.0 mm`):** Automatically detects floating islands inside cutout letters (`0`, `A`, `O`, `B`, `D`) and AI artwork, welding them cleanly to the cover frame so any system font prints cleanly in Cutout mode.
+- **Per-Element Cutout Mode:** Cut out **Everything**, **Text Only**, or **Pattern/Art Only** (keeping raised cover text on an automatic solid pad).
+- **5 Gradient Cutout Patterns + Direction:** Triangle Gradient, Hexagon Gradient, Diamond Gradient, Halftone Dots Gradient, and Faceted Geo Lattice with Left-to-Right, Top-to-Bottom, Diagonal, and Radial flow.
+- **Backing Sheet / Metallic Foil Preview:** Preview Metallic Gold, Rose Gold, Pink Heart Plaid, Holographic, Kraft, Ivory, or custom `#HEX` sheets behind your cutouts in 2D and 3D Assembled Notebook views.
+
 ## Why Makers & Print Shops Love This Plugin
 
 If you have ever tried to make a personalized notebook cover in CAD, you know the pain: tracing artwork by hand, fighting non-manifold SVG extrusions, lining up disc or Wire-O holes that never quite match real paper refills, and spending 2 hours per custom order.
